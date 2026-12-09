@@ -4,3 +4,4 @@ build/
 dist/
 .pytest_cache/
 TriFichiers_parametres.json
+trifichiers/_update_token.py

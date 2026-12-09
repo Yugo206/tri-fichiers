@@ -70,6 +70,8 @@ class Settings:
     confirm_delete: bool = False
     # Lecteur sans corbeille (clé USB, réseau) : "folder" = dossier _A_supprimer, "permanent"
     no_trash_action: str = "folder"
+    detect_duplicates: bool = True
+    detect_bad_photos: bool = True
     autoplay: bool = True
     muted: bool = False
     volume: float = 0.8

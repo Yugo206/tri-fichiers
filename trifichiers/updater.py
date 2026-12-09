@@ -7,6 +7,10 @@ Fonctionnement (sans intervention) :
 3. à la fermeture du programme (ou sur « Redémarrer »), le .exe en cours est renommé
    en « .old.exe » (Windows l'autorise même s'il tourne) et le nouveau prend sa place ;
 4. au lancement suivant, l'ancien fichier est supprimé.
+
+Dépôt privé : un jeton GitHub en lecture seule peut être intégré au .exe lors de la
+construction (secret « UPDATE_TOKEN » de GitHub Actions → fichier _update_token.py,
+jamais enregistré dans le code source). Il n'est envoyé qu'à api.github.com.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +35,17 @@ REPO = "Yugo206/file-filter2222"
 LATEST_URL = os.environ.get("TRIFICHIERS_UPDATE_URL", f"https://api.github.com/repos/{REPO}/releases/latest")
 EXE_ASSET = "TriFichiers.exe"
 USER_AGENT = "TriFichiers-mise-a-jour"
+API_HOST = "api.github.com"
+
+
+def _token() -> str:
+    token = os.environ.get("TRIFICHIERS_GITHUB_TOKEN", "")
+    if not token:
+        try:
+            from ._update_token import TOKEN as token  # généré par la CI, absent du code source
+        except Exception:
+            token = ""
+    return token.strip()
 
 
 def parse_version(text: str) -> tuple[int, ...]:
@@ -50,9 +66,25 @@ class UpdateInfo:
     notes: str = ""
 
 
-def _get(url: str, timeout: float = 15.0, accept: str = "application/vnd.github+json"):
+def _request(url: str, accept: str = "application/vnd.github+json") -> urllib.request.Request:
     request = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": USER_AGENT})
-    return urllib.request.urlopen(request, timeout=timeout)
+    token = _token()
+    if token and urllib.parse.urlsplit(url).hostname == API_HOST:
+        # « unredirected » : le jeton n'est pas transmis au serveur de téléchargement
+        # vers lequel GitHub redirige.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+    return request
+
+
+def _get(url: str, timeout: float = 15.0, accept: str = "application/vnd.github+json"):
+    return urllib.request.urlopen(_request(url, accept), timeout=timeout)
+
+
+def _asset_url(asset: dict) -> str:
+    """Adresse de téléchargement : l'API (qui accepte le jeton) pour un dépôt privé."""
+    if _token() and asset.get("url"):
+        return str(asset["url"])
+    return str(asset.get("browser_download_url") or asset.get("url") or "")
 
 
 def fetch_latest(url: str = LATEST_URL, timeout: float = 15.0) -> UpdateInfo | None:
@@ -70,11 +102,11 @@ def fetch_latest(url: str = LATEST_URL, timeout: float = 15.0) -> UpdateInfo | N
         sha256 = digest.split(":", 1)[1].lower()
     elif EXE_ASSET + ".sha256" in assets:
         try:
-            with _get(assets[EXE_ASSET + ".sha256"]["browser_download_url"], timeout, "*/*") as resp:
+            with _get(_asset_url(assets[EXE_ASSET + ".sha256"]), timeout, "application/octet-stream") as resp:
                 sha256 = resp.read(200).decode("ascii", "ignore").split()[0].lower()
         except Exception:
             sha256 = None
-    return UpdateInfo(version, exe["browser_download_url"], int(exe.get("size") or 0), sha256,
+    return UpdateInfo(version, _asset_url(exe), int(exe.get("size") or 0), sha256,
                       str(data.get("body") or ""))
 
 

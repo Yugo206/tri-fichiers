@@ -12,10 +12,11 @@ from xml.etree import ElementTree
 from .scanner import FileItem, human_size
 
 try:
-    from PIL import Image, ImageOps
+    from PIL import Image, ImageFilter, ImageOps
     Image.MAX_IMAGE_PIXELS = 400_000_000
 except ImportError:  # pragma: no cover
     Image = None
+    ImageFilter = None
     ImageOps = None
 
 try:  # photos HEIC des iPhone
@@ -51,6 +52,7 @@ class Preview:
     details: list[tuple[str, str]] = field(default_factory=list)
     message: str = ""  # texte affiché quand il n'y a pas d'aperçu
     playable_audio: bool = False
+    warnings: list[str] = field(default_factory=list)  # ex. « Photo floue ? »
 
 
 def format_date(timestamp: float) -> str:
@@ -94,6 +96,66 @@ def _prepare_image(img):
     return img
 
 
+# --- photos ratées --------------------------------------------------------
+QUALITY_SIDE = 640          # analyse sur une copie réduite (rapide, indépendant de la résolution)
+QUALITY_MIN_SIDE = 320      # petites images (icônes, logos) : pas d'analyse
+BLUR_THRESHOLD = 15         # netteté (contours les plus marqués) sous laquelle la photo semble floue
+DARK_MEAN = 32              # luminosité moyenne (0-255) d'une photo très sombre
+DARK_BRIGHT = 90            # … et même ses parties claires restent sombres
+_LAPLACIAN = (0, 1, 0, 1, -4, 1, 0, 1, 0)
+
+
+def _percentile(histogram: list[int], fraction: float) -> int:
+    total = sum(histogram)
+    if not total:
+        return 0
+    target = total * fraction
+    seen = 0
+    for value, count in enumerate(histogram):
+        seen += count
+        if seen >= target:
+            return value
+    return len(histogram) - 1
+
+
+def photo_measures(img) -> tuple[float, float, float]:
+    """(netteté, luminosité moyenne, luminosité des parties claires) d'une image PIL."""
+    gray = img.convert("L")
+    gray.thumbnail((QUALITY_SIDE, QUALITY_SIDE))
+    histogram = gray.histogram()
+    total = sum(histogram) or 1
+    mean = sum(i * c for i, c in enumerate(histogram)) / total
+    bright = _percentile(histogram, 0.95)
+    # Laplacien : fort sur les contours nets. On regarde les contours les plus marqués
+    # (centile élevé), ce qui évite de trouver floue une photo avec beaucoup de ciel.
+    edges = gray.filter(ImageFilter.Kernel((3, 3), _LAPLACIAN, scale=1, offset=128))
+    mx, my = max(3, edges.width // 50), max(3, edges.height // 50)  # bords de l'image ignorés
+    edges = edges.crop((mx, my, edges.width - mx, edges.height - my))
+    folded = [0] * 129
+    for value, count in enumerate(edges.histogram()):
+        folded[min(128, abs(value - 128))] += count
+    sharpness = _percentile(folded, 0.995)
+    # Une photo sombre a naturellement des contours moins contrastés : on compense.
+    if bright > 0:
+        sharpness = sharpness * 255 / max(bright, 60)
+    return float(sharpness), mean, float(bright)
+
+
+def photo_warnings(img) -> list[str]:
+    if min(img.size) < QUALITY_MIN_SIDE:
+        return []
+    try:
+        sharpness, mean, bright = photo_measures(img)
+    except Exception:
+        return []
+    warnings = []
+    if mean < DARK_MEAN and bright < DARK_BRIGHT:
+        warnings.append("Photo très sombre")
+    elif sharpness < BLUR_THRESHOLD:
+        warnings.append("Photo floue ?")
+    return warnings
+
+
 def image_preview(item: FileItem) -> Preview:
     details = base_details(item)
     with Image.open(item.path) as img:
@@ -124,7 +186,8 @@ def image_preview(item: FileItem) -> Preview:
     if frames > 1:
         details.insert(2, ("Animation", f"{frames} images"))
     details[2:2] = exif_lines
-    return Preview("image", image=prepared, details=details)
+    warnings = photo_warnings(prepared) if frames == 1 else []
+    return Preview("image", image=prepared, details=details, warnings=warnings)
 
 
 # ---------------------------------------------------------------------------

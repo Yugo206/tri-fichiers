@@ -34,7 +34,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont  # noqa: E402
 # Fichiers de démonstration
 # ---------------------------------------------------------------------------
 
-def landscape(path, sky_top, sky_bottom, sun, mountains, water=None, size=(1600, 1067)):
+def landscape(path, sky_top, sky_bottom, sun, mountains, water=None, size=(1600, 1067), blur=1.2, turned=False):
     w, h = size
     img = Image.new("RGB", size)
     d = ImageDraw.Draw(img)
@@ -57,7 +57,9 @@ def landscape(path, sky_top, sky_bottom, sun, mountains, water=None, size=(1600,
         for i in range(40):
             y = int(h * 0.8) + i * 6
             d.line([(sx - 120 + i * 2, y), (sx + 120 - i * 2, y)], fill=tuple(min(255, c + 40) for c in water), width=2)
-    img = img.filter(ImageFilter.GaussianBlur(1.2))
+    img = img.filter(ImageFilter.GaussianBlur(blur))
+    if turned:  # photo enregistrée de travers (à corriger avec R)
+        img = img.rotate(90, expand=True)
     exif = Image.Exif()
     exif[0x0110] = "iPhone 13"
     exif[0x010F] = "Apple"
@@ -145,6 +147,11 @@ def build_demo():
               [((90, 120, 150), 640, 180, 300, 1.0), ((40, 90, 70), 830, 110, 170, 0.3)], (40, 100, 140))
     landscape(DEMO / "IMG_2043 (copie).jpg", (40, 110, 190), (170, 215, 245), (380, 260, 80, (255, 250, 220)),
               [((90, 120, 150), 640, 180, 300, 1.0), ((40, 90, 70), 830, 110, 170, 0.3)], (40, 100, 140))
+    landscape(DEMO / "IMG_2044.jpg", (230, 120, 160), (255, 200, 170), (700, 400, 110, (255, 240, 200)),
+              [((110, 60, 100), 760, 140, 240, 2.2), ((60, 30, 70), 860, 80, 160, 0.7)], blur=14)
+    landscape(DEMO / "IMG_2045.jpg", (60, 140, 210), (200, 230, 250), (1200, 300, 90, (255, 250, 210)),
+              [((70, 110, 80), 700, 160, 280, 0.2), ((40, 80, 50), 850, 100, 180, 1.1)], (50, 110, 160),
+              turned=True)
     landscape(DEMO / "Vacances 2024" / "plage.jpg", (90, 180, 230), (210, 240, 250), (1300, 200, 90, (255, 255, 230)),
               [((230, 210, 160), 900, 30, 400, 0.0)], (40, 150, 190))
     landscape(DEMO / "Vacances 2024" / "montagne.jpg", (20, 30, 70), (240, 140, 120), (800, 600, 100, (255, 200, 150)),
@@ -180,6 +187,7 @@ def main() -> None:
 
     from trifichiers import settings as settings_mod
     from trifichiers.app import TriFichiersApp, enable_dpi_awareness
+    from trifichiers.session import FOLDER_TRASH
 
     settings_mod.app_dir = lambda: WORK / "appdir"
     s = settings_mod.Settings(favorite_folders=[str(RANGEMENT / n) for n in
@@ -222,8 +230,26 @@ def main() -> None:
         add(600, shot("04_menu_ranger"))
         add(100, lambda: app.move_menu.unpost())
     add(100, act(lambda: app.move_to_favorite(0)))  # ranger dans « Albums famille »
-    add(300, act(app.do_delete))
-    add(300, act(app.do_skip))
+    add(900, shot("16_doublon"))
+    add(100, act(app.do_delete))
+    add(1000, shot("17_photo_floue"))
+    add(100, act(app.do_delete))
+    add(1000, shot("18_photo_de_travers"))
+    add(100, app.rotate_current)
+    add(600, shot("19_photo_pivotee"))
+    add(100, lambda: app.zoom(1.6, app.canvas.winfo_width() // 2 + 120, app.canvas.winfo_height() // 2 - 60))
+    add(100, lambda: app.zoom(1.6, app.canvas.winfo_width() // 2 + 120, app.canvas.winfo_height() // 2 - 60))
+    add(600, shot("20_zoom"))
+    add(100, app.reset_zoom)
+    add(100, act(app.do_keep))  # la rotation est enregistrée dans le fichier
+    add(1000, app.rename_current)
+    add(300, lambda: (app.rename_window.winfo_children()[0].winfo_children()[1].delete(0, "end"),
+                      app.rename_window.winfo_children()[0].winfo_children()[1].insert(
+                          0, "Coucher de soleil sur la montagne")))
+    add(500, shot("21_renommer"))
+    add(100, lambda: app.rename_window.winfo_children()[0].winfo_children()[1].event_generate("<Return>"))
+    add(800, shot("22_renomme"))
+    add(100, act(app.do_skip))
     add(300, act(app.do_keep))
     add(2000, shot("05_video"))
     add(100, act(app.do_keep))
@@ -235,7 +261,8 @@ def main() -> None:
     add(100, act(app.do_keep))
     add(100, act(app.do_keep))
     add(900, shot("09_autre_fichier"))
-    add(100, act(app.do_delete))
+    # comme sur une clé USB : mis de côté dans « _A_supprimer »
+    add(100, act(lambda: app._run(lambda: app.session.delete(FOLDER_TRASH), None, keep_rotation=False)))
     add(900, shot("10_termine"))
     add(100, lambda: app.notebook.select(1))
     add(700, shot("11_parametres"))

@@ -41,6 +41,20 @@ jobs:
           path: captures/*.png
           if-no-files-found: ignore
 
+      # Dépôt privé : le jeton (lecture seule) enregistré dans les secrets du dépôt est intégré
+      # au .exe pour qu'il puisse trouver ses mises à jour. Il n'apparaît jamais dans le code.
+      - name: Jeton pour les mises à jour
+        shell: bash
+        env:
+          UPDATE_TOKEN: ${{ secrets.UPDATE_TOKEN }}
+        run: |
+          if [ -n "$UPDATE_TOKEN" ]; then
+            python -c "import os; open('trifichiers/_update_token.py', 'w').write('TOKEN = %r\n' % os.environ['UPDATE_TOKEN'].strip())"
+            echo "Jeton de mise à jour intégré."
+          else
+            echo "::warning::Pas de secret UPDATE_TOKEN : la mise à jour automatique ne marchera que si le dépôt est public."
+          fi
+
       - name: Construire le .exe
         run: pyinstaller --noconfirm --clean TriFichiers.spec
 

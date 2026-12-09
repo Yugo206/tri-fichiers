@@ -26,6 +26,7 @@ SKIP = "skip"              # passé (décision remise à plus tard)
 TRASH = "trash"            # mis à la corbeille
 FOLDER_TRASH = "folder"    # déplacé dans _A_supprimer (lecteur sans corbeille)
 PERMANENT = "permanent"    # supprimé définitivement
+RENAME = "rename"          # renommé (le fichier reste affiché)
 
 DELETE_KINDS = (TRASH, FOLDER_TRASH, PERMANENT)
 KEEP_KINDS = (KEEP, KEEP_MOVE)
@@ -197,6 +198,13 @@ class SortSession:
         item = action.item
         name = os.path.basename(action.original_path)
 
+        if action.kind == RENAME:
+            item.path = actions.rename_file(item.path, os.path.basename(action.original_path))
+            self.history.pop()
+            log.info("renommage annulé : %s", action.original_path)
+            if item is not self.current:
+                self._bring_back(item)
+            return action
         if action.kind == PERMANENT:
             self.history.pop()
             raise ActionError(f"« {name} » a été supprimé définitivement : impossible de le récupérer.")
@@ -233,12 +241,19 @@ class SortSession:
             self.stats.freed_bytes -= item.size
         log.info("annulé %s : %s", action.kind, action.original_path)
 
-        # On revient sur le fichier : normalement c'est celui juste avant.
-        if self.index > 0 and self.items[self.index - 1] is item:
-            self.index -= 1
-        else:
-            self.items.insert(self.index, item)
+        self._bring_back(item)
         return action
+
+    def _bring_back(self, item: FileItem) -> None:
+        """Remet `item` comme fichier affiché (normalement, c'est celui juste avant)."""
+        for pos in range(min(self.index, len(self.items)) - 1, -1, -1):
+            if self.items[pos] is item:
+                # Les fichiers déjà décidés restent avant la position courante.
+                self.items.pop(pos)
+                self.index -= 1
+                self.items.insert(self.index, item)
+                return
+        self.items.insert(self.index, item)
 
     # --- listes ------------------------------------------------------------
     def replace_items(self, new_items: list[FileItem]) -> None:
@@ -258,6 +273,37 @@ class SortSession:
         # Les décisions précédentes ne concernent plus cette nouvelle liste.
         self.history = [a for a in self.history if a.kind != SKIP]
         return len(pending)
+
+    # --- renommer -----------------------------------------------------------
+    def rename_current(self, new_name: str) -> Action:
+        """Renomme le fichier affiché (annulable avec Ctrl+Z)."""
+        item = self._require_current()
+        original = item.path
+        new_path = actions.rename_file(original, new_name)
+        if new_path != original:
+            item.path = new_path
+            action = Action(RENAME, item, original, current_path=new_path)
+            self.history.append(action)
+            log.info("renommé : %s -> %s", original, new_path)
+            return action
+        return Action(RENAME, item, original, current_path=original)
+
+    # --- dossier _A_supprimer --------------------------------------------------
+    def trash_folder_content(self) -> tuple[int, int]:
+        """(nombre de fichiers, taille) du dossier _A_supprimer."""
+        if not os.path.isdir(self.trash_folder):
+            return 0, 0
+        return actions.folder_content(self.trash_folder)
+
+    def empty_trash_folder(self) -> tuple[int, int]:
+        """Supprime définitivement le dossier _A_supprimer. Renvoie ce qui a été libéré."""
+        content = self.trash_folder_content()
+        actions.empty_folder(self.trash_folder)
+        for action in self.history:
+            if action.kind == FOLDER_TRASH:
+                action.kind = PERMANENT  # plus récupérable
+        log.info("dossier %s vidé (%d fichiers)", self.trash_folder, content[0])
+        return content
 
     def save_progress(self) -> None:
         if self.progress is not None:

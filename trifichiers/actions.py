@@ -137,6 +137,75 @@ def delete_permanently(path: str) -> None:
         raise ActionError(describe_os_error(exc, path)) from exc
 
 
+_INVALID_CHARS = set('<>:"/\\|?*')
+_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
+def check_file_name(name: str) -> str | None:
+    """Renvoie un message si le nom n'est pas accepté par Windows, sinon None."""
+    if not name.strip():
+        return "Le nom ne peut pas être vide."
+    bad = sorted({c for c in name if c in _INVALID_CHARS or ord(c) < 32})
+    if bad:
+        shown = " ".join(c if ord(c) >= 32 else "?" for c in bad)
+        return f"Ces caractères ne sont pas autorisés dans un nom de fichier : {shown}"
+    if name != name.rstrip(" ."):
+        return "Le nom ne peut pas finir par un espace ou un point."
+    if name.split(".")[0].strip().upper() in _RESERVED_NAMES:
+        return "Ce nom est réservé par Windows, choisis-en un autre."
+    if len(name) > 240:
+        return "Ce nom est trop long."
+    return None
+
+
+def rename_file(path: str, new_name: str) -> str:
+    """Renomme le fichier dans son dossier (sans jamais écraser un autre fichier)."""
+    problem = check_file_name(new_name)
+    if problem:
+        raise ActionError(problem)
+    new_path = os.path.join(os.path.dirname(path), new_name)
+    if new_path == path:
+        return path
+    same_file = os.path.normcase(new_path) == os.path.normcase(path)  # simple changement de majuscules
+    if os.path.lexists(new_path) and not same_file:
+        raise ActionError(f"Un fichier « {new_name} » existe déjà dans ce dossier.")
+    try:
+        os.rename(path, new_path)
+    except OSError as exc:
+        raise ActionError(describe_os_error(exc, path)) from exc
+    return new_path
+
+
+def folder_content(folder: str) -> tuple[int, int]:
+    """(nombre de fichiers, taille totale) d'un dossier et de ses sous-dossiers."""
+    count = total = 0
+    for base, _dirs, files in os.walk(folder):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(base, name))
+                count += 1
+            except OSError:
+                pass
+    return count, total
+
+
+def empty_folder(folder: str) -> None:
+    """Supprime définitivement un dossier et tout son contenu (fichiers en lecture seule compris)."""
+    def retry_writable(func, target, _exc):
+        os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+        func(target)
+
+    try:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(long_path(folder), onexc=retry_writable)
+        else:  # pragma: no cover
+            shutil.rmtree(long_path(folder), onerror=retry_writable)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise ActionError(describe_os_error(exc, folder)) from exc
+
+
 # ---------------------------------------------------------------------------
 # Fichiers $I de la corbeille Windows (lisibles sur tout système, pour les tests)
 # ---------------------------------------------------------------------------

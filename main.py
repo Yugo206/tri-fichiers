@@ -53,6 +53,16 @@ def self_test() -> int:
         frame = wait_first_frame(player, 10)
         player.close()
         assert frame is not None and frame.size == (64, 48), frame
+        # doublons et rotation
+        from trifichiers.duplicates import find_duplicate_groups
+        from trifichiers.imageedit import rotate_file
+
+        Image.new("RGB", (64, 48), "red").save(os.path.join(tmp, "a copie.jpg"))
+        groups = find_duplicate_groups(scan_folder(tmp))
+        assert sorted(map(sorted, groups)) == [sorted([os.path.join(tmp, "a.jpg"), os.path.join(tmp, "a copie.jpg")])]
+        rotate_file(os.path.join(tmp, "a copie.jpg"), 90)
+        with Image.open(os.path.join(tmp, "a copie.jpg")) as im:
+            assert im.size == (48, 64), im.size
     import mutagen  # noqa: F401
     import sv_ttk
 

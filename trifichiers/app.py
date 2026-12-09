@@ -17,13 +17,15 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from . import APP_NAME, __version__
-from .actions import TRASH_FOLDER_NAME, ActionError
+from .actions import TRASH_FOLDER_NAME, ActionError, check_file_name
+from .duplicates import Cancelled, DuplicateIndex, find_duplicate_groups
+from .imageedit import can_rotate_file, rotate_file
 from .logsetup import log_path, setup_logging
 from .media import MediaController
 from .previews import Preview, build_preview, format_duration
 from .progress import PROGRESS_FILENAME, ProgressStore
 from .scanner import CATEGORY_LABELS, FileItem, human_size, norm, scan_folder
-from .session import FOLDER_TRASH, KEEP_MOVE, MOVE, PERMANENT, SKIP, TRASH, SortSession
+from .session import FOLDER_TRASH, KEEP_MOVE, MOVE, PERMANENT, RENAME, SKIP, TRASH, SortSession
 from .settings import (CATEGORY_KEYS, MAX_FAVORITES, ORGANIZE_MODES, SORT_ORDERS, candidate_paths,
                        load_settings, save_settings)
 from .updater import Updater, fetch_latest, is_newer
@@ -35,6 +37,8 @@ IS_WINDOWS = sys.platform == "win32"
 PREFETCH_COUNT = 3
 KEY_GUARD_SECONDS = 0.12
 MEDIA_TICK_MS = 30
+ZOOM_STEP = 1.25
+MAX_PIXEL_ZOOM = 4.0  # agrandissement maximal par rapport aux pixels de l'aperçu
 
 TYPE_NAMES = {"image": "Image", "video": "Vidéo", "audio": "Audio", "document": "Document", "other": "Fichier"}
 CATEGORY_GLYPHS = {"image": "▣", "video": "▶", "audio": "♪", "document": "≣", "other": "◆"}
@@ -100,6 +104,16 @@ class TriFichiersApp:
         self._banners: dict[str, tuple] = {}
         self._last_error_time = 0.0
         self._update_state = ""
+        # zoom / rotation de la photo affichée
+        self._rotation = 0
+        self._zoom = 1.0
+        self._view_center: tuple[float, float] | None = None
+        self._drag_from: tuple[int, int, float, float] | None = None
+        self._rotated_cache: tuple | None = None
+        # doublons
+        self.duplicates = DuplicateIndex()
+        self._dup_cancel: threading.Event | None = None
+        self._path_moves: list[tuple[str, str]] = []
 
         root.title(APP_NAME)
         root.minsize(900, 600)
@@ -201,7 +215,12 @@ class TriFichiersApp:
         self.canvas = tk.Canvas(self.preview_area, highlightthickness=0, bd=0)
         self.canvas.bind("<Configure>", self._on_canvas_resize)
         self.canvas.bind("<Double-Button-1>", lambda e: self.open_current())
-        self.canvas.bind("<Button-1>", lambda e: self.toggle_play() if self.media.is_open else None)
+        self.canvas.bind("<ButtonPress-1>", self._on_canvas_press)
+        self.canvas.bind("<B1-Motion>", self._on_canvas_drag)
+        self.canvas.bind("<ButtonRelease-1>", lambda e: self._end_drag())
+        self.canvas.bind("<MouseWheel>", self._on_wheel)
+        self.canvas.bind("<Button-4>", lambda e: self.zoom(ZOOM_STEP, e.x, e.y))
+        self.canvas.bind("<Button-5>", lambda e: self.zoom(1 / ZOOM_STEP, e.x, e.y))
 
         self.text_frame = ttk.Frame(self.preview_area)
         self.text_frame.columnconfigure(0, weight=1)
@@ -235,7 +254,7 @@ class TriFichiersApp:
         info.grid(row=0, column=1, sticky="ns")
         info.grid_propagate(False)
         info.columnconfigure(0, weight=1)
-        info.rowconfigure(5, weight=1)
+        info.rowconfigure(6, weight=1)
         self.name_label = ttk.Label(info, text="", style="Title.TLabel", wraplength=280, justify="left")
         self.name_label.grid(row=0, column=0, sticky="w")
         self.subtitle_label = ttk.Label(info, text="", style="Muted.TLabel", wraplength=280, justify="left")
@@ -243,8 +262,11 @@ class TriFichiersApp:
         self.details_frame = ttk.Frame(info)
         self.details_frame.grid(row=2, column=0, sticky="new")
         self.details_frame.columnconfigure(1, weight=1)
+        self.badges_frame = ttk.Frame(info)
+        self.badges_frame.grid(row=3, column=0, sticky="ew")
+        self.badges_frame.columnconfigure(0, weight=1)
         self.links = links = ttk.Frame(info)
-        links.grid(row=3, column=0, sticky="ew", pady=(16, 0))
+        links.grid(row=4, column=0, sticky="ew", pady=(16, 0))
         links.columnconfigure(0, weight=1)
         links.columnconfigure(1, weight=1)
         self.btn_open = ttk.Button(links, text="Ouvrir", command=self.open_current, takefocus=False)
@@ -253,9 +275,11 @@ class TriFichiersApp:
                                    takefocus=False)
         self.btn_show.grid(row=0, column=1, sticky="ew", padx=(4, 0))
         self.warning_label = ttk.Label(info, text="", style="Warning.TLabel", wraplength=280, justify="left")
-        self.warning_label.grid(row=4, column=0, sticky="w", pady=(16, 0))
+        self.warning_label.grid(row=5, column=0, sticky="w", pady=(16, 0))
+        self.hint_label = ttk.Label(info, text="", style="Small.TLabel", wraplength=280, justify="left")
+        self.hint_label.grid(row=7, column=0, sticky="sw", pady=(0, 12))
         self.upcoming_label = ttk.Label(info, text="", style="Small.TLabel", wraplength=280, justify="left")
-        self.upcoming_label.grid(row=6, column=0, sticky="sw")
+        self.upcoming_label.grid(row=8, column=0, sticky="sw")
 
         # --- barre d'actions
         bottom = ttk.Frame(tab)
@@ -322,6 +346,8 @@ class TriFichiersApp:
         self.var_start_muted = tk.BooleanVar(value=s.muted)
         self.var_theme = tk.StringVar(value=s.theme)
         self.var_auto_update = tk.BooleanVar(value=s.auto_update)
+        self.var_duplicates = tk.BooleanVar(value=s.detect_duplicates)
+        self.var_bad_photos = tk.BooleanVar(value=s.detect_bad_photos)
 
         # ---- colonne gauche
         files = self._section(tab, 0, 0, "Fichiers à trier")
@@ -350,7 +376,13 @@ class TriFichiersApp:
         ttk.Checkbutton(play, text="Son coupé par défaut", variable=self.var_start_muted,
                         command=self.on_mute_setting_changed).grid(row=1, column=0, sticky="w", pady=2)
 
-        look = self._section(tab, 2, 0, "Apparence")
+        helpers = self._section(tab, 2, 0, "Aide au tri")
+        ttk.Checkbutton(helpers, text="Signaler les doublons (fichiers identiques)", variable=self.var_duplicates,
+                        command=self.on_duplicates_setting_changed).grid(row=0, column=0, sticky="w", pady=2)
+        ttk.Checkbutton(helpers, text="Signaler les photos floues ou très sombres", variable=self.var_bad_photos,
+                        command=self.on_bad_photos_setting_changed).grid(row=1, column=0, sticky="w", pady=2)
+
+        look = self._section(tab, 3, 0, "Apparence")
         ttk.Radiobutton(look, text="Sombre", value="dark", variable=self.var_theme,
                         command=self.on_theme_changed).grid(row=0, column=0, sticky="w", pady=2)
         ttk.Radiobutton(look, text="Clair", value="light", variable=self.var_theme,
@@ -467,6 +499,9 @@ class TriFichiersApp:
         style.configure("Muted.TLabel", foreground=p["muted"])
         style.configure("Small.TLabel", foreground=p["muted"], font=(FONT_FAMILY, 9))
         style.configure("Warning.TLabel", foreground=p["delete"])
+        style.configure("BadgeDelete.TLabel", foreground=p["delete"], font=(FONT_FAMILY, 10, "bold"))
+        style.configure("BadgeMove.TLabel", foreground=p["move"], font=(FONT_FAMILY, 10, "bold"))
+        style.configure("Link.TLabel", foreground=p["fill"], font=(FONT_FAMILY, 9, "underline"))
         style.configure("Title.TLabel", font=(FONT_FAMILY, 14, "bold"))
         style.configure("Heading.TLabel", font=(FONT_FAMILY, 12, "bold"))
         style.configure("Section.TLabel", font=(FONT_FAMILY, 12, "bold"))
@@ -509,6 +544,17 @@ class TriFichiersApp:
             "<BackSpace>": self.do_undo,
             "<Return>": self.open_current,
             "<m>": self.toggle_mute,
+            "<F2>": self.rename_current,
+            "<r>": self.rotate_current,
+            "<R>": self.rotate_current,
+            "<plus>": lambda: self.zoom(ZOOM_STEP),
+            "<KP_Add>": lambda: self.zoom(ZOOM_STEP),
+            "<equal>": lambda: self.zoom(ZOOM_STEP),
+            "<minus>": lambda: self.zoom(1 / ZOOM_STEP),
+            "<KP_Subtract>": lambda: self.zoom(1 / ZOOM_STEP),
+            "<Key-0>": self.reset_zoom,
+            "<KP_0>": self.reset_zoom,
+            "<Escape>": self.reset_zoom,
         }
         for n in range(1, 10):
             bindings[f"<Key-{n}>"] = lambda n=n: self.move_to_favorite(n - 1)
@@ -523,6 +569,9 @@ class TriFichiersApp:
             return None
         if isinstance(event.widget, (ttk.Entry, tk.Entry, ttk.Combobox)):
             return None
+        toplevel = getattr(event.widget, "winfo_toplevel", None)
+        if toplevel is not None and toplevel() is not self.root:
+            return None  # fenêtre « Renommer » ouverte
         # Touche maintenue enfoncée : on ignore la répétition automatique pour éviter
         # de supprimer plusieurs fichiers d'un coup par accident.
         now = time.monotonic()
@@ -599,6 +648,7 @@ class TriFichiersApp:
                                            "S'il était sur une clé USB, vérifie qu'elle est branchée.",
                                  parent=self.root)
             return
+        self._commit_rotation()
         self._stop_media()
         if self.session is not None and not keep_session:
             self.session.save_progress()
@@ -630,6 +680,7 @@ class TriFichiersApp:
             log.info("dossier ouvert : %s (%d fichiers à trier, %d déjà triés)",
                      folder, len(self.session.items), self.session.resumed_count)
         self.preview_cache.clear()
+        self._start_duplicate_search(items)
         self.settings.last_folder = folder
         save_settings(self.settings)
         name = os.path.basename(folder.rstrip("\\/")) or folder
@@ -764,6 +815,8 @@ class TriFichiersApp:
         if item is None:
             self.name_label.configure(text="")
             self.subtitle_label.configure(text="")
+            self._set_badges(None)
+            self.hint_label.configure(text="")
             return
         self.name_label.configure(text=item.name)
         ext = item.extension.lstrip(".").upper() or "sans extension"
@@ -776,6 +829,55 @@ class TriFichiersApp:
                 row=row, column=0, sticky="nw", padx=(0, 12), pady=3)
             ttk.Label(self.details_frame, text=value, wraplength=180, justify="left").grid(
                 row=row, column=1, sticky="nw", pady=3)
+        self._set_badges(item)
+        if item.category == "image":
+            self.hint_label.configure(text="Molette ou + / − : zoom   ·   R : pivoter\nF2 : renommer")
+        else:
+            self.hint_label.configure(text="F2 : renommer")
+
+    def _set_badges(self, item: FileItem | None) -> None:
+        """Signalements sous les détails : doublon, photo floue ou sombre."""
+        for child in self.badges_frame.winfo_children():
+            child.destroy()
+        if item is None:
+            return
+        row = 0
+
+        def badge(title: str, body: str, style: str):
+            nonlocal row
+            ttk.Label(self.badges_frame, text=title, style=style).grid(row=row, column=0, sticky="w",
+                                                                         pady=(14 if row == 0 else 8, 0))
+            row += 1
+            if body:
+                ttk.Label(self.badges_frame, text=body, style="Muted.TLabel", wraplength=280,
+                          justify="left").grid(row=row, column=0, sticky="w")
+                row += 1
+
+        preview = self.current_preview
+        if self.settings.detect_bad_photos and preview is not None and preview.warnings:
+            for warning in preview.warnings:
+                badge(warning, "Elle est peut-être ratée.", "BadgeDelete.TLabel")
+        if self.settings.detect_duplicates:
+            others = self.duplicates.others(item.path)
+            if others:
+                other = others[0]
+                where = self._relative_folder(FileItem(other, 0, 0, item.category))
+                if where.startswith(".."):  # hors du dossier trié (ex. déjà rangé ailleurs)
+                    where = short_path(os.path.dirname(other), 40)
+                more = f"\n(et {plural(len(others) - 1, 'autre copie', 'autres copies')})" if len(others) > 1 else ""
+                badge("Doublon", f"Le même fichier existe aussi :\n« {os.path.basename(other)} »\n"
+                                 f"dans {where}{more}\nTu peux supprimer celui-ci sans rien perdre.",
+                      "BadgeMove.TLabel")
+                link = ttk.Label(self.badges_frame, text="Voir la copie", style="Link.TLabel", cursor="hand2")
+                link.grid(row=row, column=0, sticky="w", pady=(2, 0))
+                link.bind("<Button-1>", lambda e, p=other: self._show_path(p))
+                row += 1
+
+    def _show_path(self, path: str) -> None:
+        try:
+            show_in_file_manager(path)
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, f"Impossible d'ouvrir le dossier :\n{exc}", parent=self.root)
 
     def _show_message(self, glyph: str, title: str, body: str = "", buttons=()) -> None:
         for child in self.message_frame.winfo_children():
@@ -791,9 +893,11 @@ class TriFichiersApp:
         if buttons:
             row = ttk.Frame(inner)
             row.pack(pady=(22, 0))
+            per_row = 2 if len(buttons) > 3 else len(buttons)  # petits écrans : sur deux lignes
             for i, (label, command, accent) in enumerate(buttons):
                 ttk.Button(row, text=label, command=command, takefocus=False,
-                           style="Accent.TButton" if accent else "TButton").grid(row=0, column=i, padx=6)
+                           style="Accent.TButton" if accent else "TButton").grid(
+                    row=i // per_row, column=i % per_row, padx=6, pady=4, sticky="ew")
         self._show_only(self.message_frame)
 
     def _show_welcome(self) -> None:
@@ -825,8 +929,11 @@ class TriFichiersApp:
             buttons.append(("Revoir le fichier passé" if len(s.skipped) == 1
                             else f"Revoir les {len(s.skipped)} fichiers passés", self.review_skipped, True))
         trash_dir = s.trash_folder
-        if os.path.isdir(trash_dir):
+        trash_count, trash_size = s.trash_folder_content()
+        if trash_count:
             buttons.append((f"Ouvrir « {TRASH_FOLDER_NAME} »", lambda: open_with_default_app(trash_dir), False))
+            buttons.append((f"Vider « {TRASH_FOLDER_NAME} » ({plural(trash_count, 'fichier')}, "
+                            f"{human_size(trash_size)})", self.empty_trash_folder, False))
         buttons.append(("Ouvrir un autre dossier…", self.choose_folder, not s.skipped))
         if s.stats.total == 0 and s.total == 0:
             if s.resumed_count:
@@ -851,6 +958,10 @@ class TriFichiersApp:
         self._show_message("✓", "Tri terminé", body, buttons)
 
     def _show_item(self, item: FileItem) -> None:
+        if item is not self.current_item:
+            self._rotation = 0
+        self._zoom = 1.0
+        self._view_center = None
         self.current_item = item
         self.current_preview = None
         self._display_token += 1
@@ -941,15 +1052,152 @@ class TriFichiersApp:
         else:
             self._draw_image()
 
-    def _draw_image(self) -> None:
+    def _display_image(self):
+        """Image de l'aperçu, pivotée selon la rotation demandée (R)."""
         preview = self.current_preview
         if preview is None or preview.kind != "image" or preview.image is None:
+            return None
+        if self._rotation % 360 == 0:
+            return preview.image
+        key = (id(preview.image), self._rotation)
+        if self._rotated_cache is None or self._rotated_cache[0] != key:
+            transpose = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180,
+                         270: Image.Transpose.ROTATE_90}[self._rotation % 360]
+            self._rotated_cache = (key, preview.image.transpose(transpose))
+        return self._rotated_cache[1]
+
+    def _draw_image(self, force: bool = False) -> None:
+        img = self._display_image()
+        if img is None:
             return
         cw, ch = max(self.canvas.winfo_width(), 50), max(self.canvas.winfo_height(), 50)
-        if self._fitted_size == (cw, ch) and self._photo is not None:
+        if not force and self._fitted_size == (cw, ch) and self._photo is not None:
             return
         self._fitted_size = (cw, ch)
-        self._draw_pil(preview.image)
+        if self._zoom <= 1.0:
+            self._draw_pil(img)
+            return
+        scale, (cx, cy) = self._fit_scale(img) * self._zoom, self._clamped_center(img)
+        vw, vh = cw / scale, ch / scale
+        left, top = max(0.0, cx - vw / 2), max(0.0, cy - vh / 2)
+        right, bottom = min(float(img.width), cx + vw / 2), min(float(img.height), cy + vh / 2)
+        size = (max(1, round((right - left) * scale)), max(1, round((bottom - top) * scale)))
+        resample = Image.Resampling.BICUBIC if scale > 1 else Image.Resampling.LANCZOS
+        shown = img.resize(size, resample, box=(left, top, right, bottom))
+        self._photo = ImageTk.PhotoImage(shown)
+        self.canvas.delete("all")
+        x0, y0 = (left - cx) * scale + cw / 2, (top - cy) * scale + ch / 2
+        self.canvas.create_image(round(x0), round(y0), image=self._photo, anchor="nw")
+        label = f"Zoom ×{self._zoom:.1f}".replace(".", ",") + "   ·   0 : taille normale"
+        self.canvas.create_text(15, 15, text=label, anchor="nw", fill="black", font=(FONT_FAMILY, 9, "bold"))
+        self.canvas.create_text(14, 14, text=label, anchor="nw", fill="white", font=(FONT_FAMILY, 9, "bold"))
+
+    # -------------------------------------------------- zoom et rotation --
+    def _fit_scale(self, img) -> float:
+        cw, ch = max(self.canvas.winfo_width(), 50), max(self.canvas.winfo_height(), 50)
+        return min(cw / img.width, ch / img.height, 1.0)
+
+    def _clamped_center(self, img) -> tuple[float, float]:
+        """Centre de la vue, limité pour que l'image ne sorte pas du cadre."""
+        cw, ch = max(self.canvas.winfo_width(), 50), max(self.canvas.winfo_height(), 50)
+        scale = self._fit_scale(img) * self._zoom
+        cx, cy = self._view_center or (img.width / 2, img.height / 2)
+        half_w, half_h = cw / scale / 2, ch / scale / 2
+        cx = img.width / 2 if half_w * 2 >= img.width else min(max(cx, half_w), img.width - half_w)
+        cy = img.height / 2 if half_h * 2 >= img.height else min(max(cy, half_h), img.height - half_h)
+        self._view_center = (cx, cy)
+        return cx, cy
+
+    def _zoomable(self) -> bool:
+        return (self.current_item is not None and not self.media.is_open
+                and self._display_image() is not None and self.canvas.winfo_ismapped())
+
+    def zoom(self, factor: float, x: int | None = None, y: int | None = None) -> None:
+        if not self._zoomable():
+            return
+        img = self._display_image()
+        cw, ch = max(self.canvas.winfo_width(), 50), max(self.canvas.winfo_height(), 50)
+        fit = self._fit_scale(img)
+        max_zoom = max(1.0, MAX_PIXEL_ZOOM / fit)
+        new_zoom = min(max(self._zoom * factor, 1.0), max_zoom)
+        if abs(new_zoom - self._zoom) < 1e-6:
+            return
+        x = cw / 2 if x is None else x
+        y = ch / 2 if y is None else y
+        old_scale, new_scale = fit * self._zoom, fit * new_zoom
+        cx, cy = self._clamped_center(img)
+        # le point sous la souris reste au même endroit
+        px, py = (x - cw / 2) / old_scale + cx, (y - ch / 2) / old_scale + cy
+        self._view_center = (px - (x - cw / 2) / new_scale, py - (y - ch / 2) / new_scale)
+        self._zoom = new_zoom
+        self._draw_image(force=True)
+
+    def reset_zoom(self) -> None:
+        if self._zoom != 1.0 and self._zoomable():
+            self._zoom = 1.0
+            self._view_center = None
+            self._draw_image(force=True)
+
+    def _on_wheel(self, event) -> None:
+        if event.delta:
+            self.zoom(ZOOM_STEP if event.delta > 0 else 1 / ZOOM_STEP, event.x, event.y)
+
+    def _on_canvas_press(self, event) -> None:
+        if self.media.is_open:
+            self.toggle_play()
+        elif self._zoom > 1.0 and self._view_center is not None:
+            self._drag_from = (event.x, event.y, *self._view_center)
+            self.canvas.configure(cursor="fleur")
+
+    def _on_canvas_drag(self, event) -> None:
+        if self._drag_from is None or not self._zoomable():
+            return
+        x0, y0, cx, cy = self._drag_from
+        scale = self._fit_scale(self._display_image()) * self._zoom
+        self._view_center = (cx - (event.x - x0) / scale, cy - (event.y - y0) / scale)
+        self._draw_image(force=True)
+
+    def _end_drag(self) -> None:
+        self._drag_from = None
+        self.canvas.configure(cursor="")
+
+    def rotate_current(self) -> None:
+        item = self.current_item
+        if item is None or item.category != "image" or not self._zoomable():
+            return
+        self._rotation = (self._rotation + 90) % 360
+        self._zoom, self._view_center = 1.0, None
+        self._draw_image(force=True)
+        if not can_rotate_file(item.path):
+            self.set_status("Rotation affichée seulement : ce format de photo ne peut pas être modifié ici.")
+        elif self._rotation:
+            self.set_status("Photo pivotée. Elle sera enregistrée ainsi quand tu passeras à la suite "
+                            "(sauf si tu la supprimes).")
+        else:
+            self.set_status("Photo remise dans son sens d'origine.")
+
+    def _commit_rotation(self) -> bool:
+        """Enregistre dans le fichier la rotation demandée avec R. Renvoie False en cas d'échec."""
+        item, rotation = self.current_item, self._rotation % 360
+        if item is None or rotation == 0 or not can_rotate_file(item.path):
+            self._rotation = 0
+            return True
+        try:
+            rotate_file(item.path, rotation)
+        except ActionError as exc:
+            messagebox.showerror(APP_NAME, f"{exc}\n\nAppuie sur R pour remettre la photo dans son sens "
+                                           "d'origine, ou réessaie.", parent=self.root)
+            return False
+        self._rotation = 0
+        log.info("photo pivotée de %d° : %s", rotation, item.path)
+        self.preview_cache.pop((item.path, item.mtime), None)
+        try:
+            st = os.stat(item.path)
+            item.size, item.mtime = st.st_size, st.st_mtime
+        except OSError:
+            pass
+        self.duplicates.forget(item.path)
+        return True
 
     def _draw_pil(self, img) -> None:
         cw, ch = max(self.canvas.winfo_width(), 50), max(self.canvas.winfo_height(), 50)
@@ -1039,7 +1287,11 @@ class TriFichiersApp:
         self._last_action_time = now
         return True
 
-    def _run(self, func, success_message, button: RoundButton | None = None) -> None:
+    def _run(self, func, success_message, button: RoundButton | None = None, *,
+             keep_rotation: bool = True, undo: bool = False) -> None:
+        # La rotation demandée avec R est enregistrée quand on quitte la photo (sauf suppression).
+        if keep_rotation and not self._commit_rotation():
+            return
         self._stop_media()  # libère le fichier avant de le déplacer
         if button is not None:
             button.flash()
@@ -1049,10 +1301,21 @@ class TriFichiersApp:
             messagebox.showerror(APP_NAME, str(exc), parent=self.root)
             self.refresh()
             return
+        if action is not None:
+            self._track_path_change(action, undo)
         if action is not None and success_message:
             self.set_status(success_message(action))
         self._schedule_progress_save()
         self.refresh()
+
+    def _track_path_change(self, action, undone: bool) -> None:
+        """Suit les fichiers déplacés ou renommés (pour retrouver leurs doublons)."""
+        if action.kind in (TRASH, FOLDER_TRASH, PERMANENT):
+            return  # le fichier n'est plus là : son ancien chemin n'existe plus
+        old, new = (action.current_path, action.item.path) if undone else (action.original_path, action.item.path)
+        if old and new and old != new:
+            self._path_moves.append((old, new))
+            self.duplicates.moved(old, new)
 
     def _schedule_progress_save(self) -> None:
         if self._progress_job:
@@ -1110,16 +1373,20 @@ class TriFichiersApp:
             PERMANENT: "« {name} » supprimé définitivement.",
         }
         self._run(lambda: self.session.delete(mode), lambda a: messages[a.kind].format(name=a.item.name),
-                  self.btn_delete)
+                  self.btn_delete, keep_rotation=False)
 
     def do_undo(self) -> None:
         if not self.session or not self.session.can_undo or not self._guard():
             return
         labels = {SKIP: "repris", TRASH: "récupéré de la Corbeille", FOLDER_TRASH: "remis à sa place",
                   KEEP_MOVE: "remis à sa place", MOVE: "remis à sa place"}
-        self._run(self.session.undo,
-                  lambda a: f"Annulé : « {a.item.name} » {labels.get(a.kind, 'à nouveau à trier')}.",
-                  self.btn_undo)
+
+        def message(a) -> str:
+            if a.kind == RENAME:
+                return f"Annulé : le fichier a retrouvé son nom « {a.item.name} »."
+            return f"Annulé : « {a.item.name} » {labels.get(a.kind, 'à nouveau à trier')}."
+
+        self._run(self.session.undo, message, self.btn_undo, undo=True)
 
     # --- ranger ---
     def _rebuild_move_menu(self) -> None:
@@ -1193,6 +1460,176 @@ class TriFichiersApp:
             self.settings.favorite_folders.remove(folder)
             save_settings(self.settings)
             self._build_favorite_rows()
+
+    # --- renommer ---
+    def rename_current(self) -> None:
+        """Fenêtre « Renommer » (F2). Le nouveau nom peut être annulé avec Ctrl+Z."""
+        item = self.current_item
+        if item is None or self.session is None or self.session.finished or item is not self.session.current:
+            return
+        if getattr(self, "rename_window", None) is not None and self.rename_window.winfo_exists():
+            self.rename_window.lift()
+            return
+        stem, ext = os.path.splitext(item.name)
+        if not stem:  # fichier du type « .config »
+            stem, ext = item.name, ""
+        win = self.rename_window = tk.Toplevel(self.root)
+        win.title("Renommer")
+        win.transient(self.root)
+        win.resizable(False, False)
+        win.configure(bg=self.palette["bg"])
+        frame = ttk.Frame(win, padding=(22, 18, 22, 18))
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(0, weight=1)
+        ttk.Label(frame, text="Nouveau nom :", style="Strong.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+        name_var = tk.StringVar(value=stem)
+        entry = ttk.Entry(frame, textvariable=name_var, width=46)
+        entry.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        ttk.Label(frame, text=ext, style="Muted.TLabel").grid(row=1, column=1, sticky="w", padx=(6, 0), pady=(8, 0))
+        error = ttk.Label(frame, text="", style="Warning.TLabel", wraplength=420, justify="left")
+        error.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        buttons = ttk.Frame(frame)
+        buttons.grid(row=3, column=0, columnspan=2, sticky="e", pady=(12, 0))
+
+        def close(_event=None):
+            win.grab_release()
+            win.destroy()
+            self.rename_window = None
+            self.root.focus_force()
+            return "break"
+
+        def validate(_event=None):
+            new_name = name_var.get().strip() + ext
+            if new_name == item.name:
+                return close()
+            problem = check_file_name(new_name)
+            if problem:
+                error.configure(text=problem)
+                return "break"
+            close()
+            self._rename_to(new_name)
+            return "break"
+
+        ttk.Button(buttons, text="Annuler", command=close).grid(row=0, column=0, padx=(0, 8))
+        ttk.Button(buttons, text="Renommer", style="Accent.TButton", command=validate).grid(row=0, column=1)
+        entry.bind("<Return>", validate)
+        entry.bind("<KP_Enter>", validate)
+        win.bind("<Escape>", close)
+        win.protocol("WM_DELETE_WINDOW", close)
+        win.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_reqheight()) // 3
+        win.geometry(f"+{max(0, x)}+{max(0, y)}")
+        entry.focus_set()
+        entry.select_range(0, "end")
+        entry.icursor("end")
+        try:
+            win.grab_set()
+        except tk.TclError:
+            pass
+
+    def _rename_to(self, new_name: str) -> None:
+        if not self.session or self.session.finished:
+            return
+        if not self._commit_rotation():
+            return
+        self._stop_media()  # Windows refuse de renommer un fichier en cours de lecture
+        item = self.session.current
+        old_key = (item.path, item.mtime)
+        try:
+            action = self.session.rename_current(new_name)
+        except ActionError as exc:
+            messagebox.showerror(APP_NAME, str(exc), parent=self.root)
+            self.refresh()
+            return
+        self.preview_cache.pop(old_key, None)
+        self._track_path_change(action, False)
+        self.set_status(f"Renommé en « {item.name} ». (Ctrl+Z pour annuler)")
+        self.current_item = None  # force le réaffichage
+        self.refresh()
+
+    # --- doublons ---
+    def _start_duplicate_search(self, items: list[FileItem]) -> None:
+        if self._dup_cancel is not None:
+            self._dup_cancel.set()
+        self.duplicates = DuplicateIndex()
+        self._dup_cancel = None
+        if not self.settings.detect_duplicates or len(items) < 2:
+            return
+        cancel = self._dup_cancel = threading.Event()
+        snapshot = [FileItem(it.path, it.size, it.mtime, it.category) for it in items]
+        moves_start = len(self._path_moves)
+
+        result: dict = {}
+
+        def worker():  # ne touche jamais à l'interface : le résultat est relevé par _poll_duplicates
+            try:
+                result["groups"] = find_duplicate_groups(snapshot, cancel)
+            except Cancelled:
+                result["groups"] = None
+            except Exception:
+                log.exception("recherche des doublons")
+                result["groups"] = []
+
+        threading.Thread(target=worker, daemon=True, name="doublons").start()
+        self.root.after(200, lambda: self._poll_duplicates(result, cancel, moves_start))
+
+    def _poll_duplicates(self, result: dict, cancel: threading.Event, moves_start: int) -> None:
+        if cancel is not self._dup_cancel or cancel.is_set():
+            return
+        if "groups" not in result:
+            self.root.after(200, lambda: self._poll_duplicates(result, cancel, moves_start))
+            return
+        if result["groups"] is not None:
+            self._duplicates_found(result["groups"], moves_start)
+
+    def _duplicates_found(self, groups, moves_start: int) -> None:
+        index = DuplicateIndex(groups)
+        for old, new in self._path_moves[moves_start:]:  # fichiers déplacés pendant la recherche
+            index.moved(old, new)
+        self.duplicates = index
+        if len(index):
+            log.info("%d groupes de doublons", len(index))
+            self.set_status(f"Doublons : {plural(index.extra_copies, 'fichier identique', 'fichiers identiques')} "
+                            "à un autre. Ils sont signalés à droite pendant le tri.")
+        if self.current_item is not None:
+            self._set_badges(self.current_item)
+
+    def on_duplicates_setting_changed(self) -> None:
+        self.on_settings_changed()
+        if self.session is not None and self.settings.detect_duplicates:
+            self.open_folder(self.session.root_folder, keep_session=True)
+        elif not self.settings.detect_duplicates:
+            self._start_duplicate_search([])
+            if self.current_item is not None:
+                self._set_badges(self.current_item)
+
+    def on_bad_photos_setting_changed(self) -> None:
+        self.on_settings_changed()
+        if self.current_item is not None:
+            self._set_badges(self.current_item)
+
+    # --- dossier _A_supprimer ---
+    def empty_trash_folder(self) -> None:
+        if self.session is None:
+            return
+        count, size = self.session.trash_folder_content()
+        if not count:
+            return
+        if not messagebox.askyesno(
+            APP_NAME,
+            f"Supprimer définitivement {plural(count, 'fichier')} ({human_size(size)}) du dossier "
+            f"« {TRASH_FOLDER_NAME} » ?\n\nIls ne pourront plus être récupérés.",
+            icon="warning", parent=self.root,
+        ):
+            return
+        try:
+            self.session.empty_trash_folder()
+        except ActionError as exc:
+            messagebox.showerror(APP_NAME, str(exc), parent=self.root)
+        else:
+            self.set_status(f"« {TRASH_FOLDER_NAME} » vidé : {human_size(size)} libérés.")
+        self.refresh()
 
     def review_skipped(self) -> None:
         if self.session:
@@ -1300,6 +1737,8 @@ class TriFichiersApp:
         s.muted = self.var_start_muted.get()
         s.theme = self.var_theme.get()
         s.auto_update = self.var_auto_update.get()
+        s.detect_duplicates = self.var_duplicates.get()
+        s.detect_bad_photos = self.var_bad_photos.get()
 
     def on_settings_changed(self) -> None:
         self._collect_settings()
@@ -1373,6 +1812,9 @@ class TriFichiersApp:
         self.root.geometry(f"{width}x{height}+{x}+{y}")
 
     def on_close(self, restart: bool = False) -> None:
+        if self._dup_cancel is not None:
+            self._dup_cancel.set()
+        self._commit_rotation()
         self._stop_media()
         if self.session is not None:
             self.session.save_progress()
