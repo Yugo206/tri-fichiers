@@ -2,6 +2,7 @@
 
 Le fichier est placé à côté du .exe (mode portable, pratique sur clé USB).
 Si ce dossier n'est pas accessible en écriture, on se rabat sur %APPDATA%.
+Un fichier abîmé est mis de côté (.bak) et remplacé par les réglages par défaut.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 SETTINGS_FILENAME = "TriFichiers_parametres.json"
+SETTINGS_VERSION = 2
 
 CATEGORY_KEYS = ["image", "video", "audio", "document", "other"]
 
@@ -22,8 +24,16 @@ SORT_ORDERS = {
     "date_new": "Date (plus récent d'abord)",
     "size_big": "Taille (plus gros d'abord)",
     "size_small": "Taille (plus petit d'abord)",
-    "type": "Type de fichier",
 }
+
+ORGANIZE_MODES = {
+    "none": "Non, tout dans le même dossier",
+    "year": "Par année (2024)",
+    "month": "Par année puis mois (2024 / 07 - Juillet)",
+    "type": "Par type (Images, Vidéos…)",
+}
+
+MAX_FAVORITES = 9
 
 
 def app_dir() -> Path:
@@ -38,18 +48,32 @@ def user_config_dir() -> Path:
     return Path(base) / "TriFichiers"
 
 
+def data_dirs() -> list[Path]:
+    """Dossiers où l'application peut écrire ses données, par ordre de préférence."""
+    return [app_dir(), user_config_dir()]
+
+
 @dataclass
 class Settings:
+    settings_version: int = SETTINGS_VERSION
     # "stay" = le fichier reste à sa place ; "move" = il est déplacé dans keep_folder
     keep_action: str = "stay"
     keep_folder: str = ""
-    include_subfolders: bool = False
+    favorite_folders: list = field(default_factory=list)
+    organize_by: str = "none"
+    include_subfolders: bool = True
     include_hidden: bool = False
     categories: list = field(default_factory=lambda: list(CATEGORY_KEYS))
+    category_order: list = field(default_factory=lambda: list(CATEGORY_KEYS))
+    group_by_type: bool = True
     sort_order: str = "name"
     confirm_delete: bool = False
     # Lecteur sans corbeille (clé USB, réseau) : "folder" = dossier _A_supprimer, "permanent"
     no_trash_action: str = "folder"
+    autoplay: bool = True
+    muted: bool = False
+    volume: float = 0.8
+    auto_update: bool = True
     theme: str = "dark"
     last_folder: str = ""
     window_geometry: str = ""
@@ -57,38 +81,57 @@ class Settings:
     # --- validation -------------------------------------------------------
     def normalize(self) -> "Settings":
         defaults = Settings()
+        for f in fields(self):
+            default_value = getattr(defaults, f.name)
+            value = getattr(self, f.name)
+            if isinstance(default_value, bool):
+                if not isinstance(value, bool):
+                    setattr(self, f.name, default_value)
+            elif isinstance(default_value, (int, float)):
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    setattr(self, f.name, default_value)
+            elif not isinstance(value, type(default_value)):
+                setattr(self, f.name, default_value)
+
         if self.keep_action not in ("stay", "move"):
             self.keep_action = defaults.keep_action
+        if self.sort_order == "type":  # ancien réglage (version 1)
+            self.sort_order, self.group_by_type = "name", True
         if self.sort_order not in SORT_ORDERS:
             self.sort_order = defaults.sort_order
+        if self.organize_by not in ORGANIZE_MODES:
+            self.organize_by = defaults.organize_by
         if self.no_trash_action not in ("folder", "permanent"):
             self.no_trash_action = defaults.no_trash_action
         if self.theme not in ("dark", "light"):
             self.theme = defaults.theme
-        if not isinstance(self.categories, list):
-            self.categories = list(CATEGORY_KEYS)
+        self.volume = min(1.0, max(0.0, float(self.volume)))
         self.categories = [c for c in self.categories if c in CATEGORY_KEYS]
-        for f in fields(self):
-            default_value = getattr(defaults, f.name)
-            value = getattr(self, f.name)
-            if isinstance(default_value, bool) and not isinstance(value, bool):
-                setattr(self, f.name, default_value)
-            elif isinstance(default_value, str) and not isinstance(value, str):
-                setattr(self, f.name, default_value)
+        order = [c for c in dict.fromkeys(self.category_order) if c in CATEGORY_KEYS]
+        self.category_order = order + [c for c in CATEGORY_KEYS if c not in order]
+        favorites = [f for f in self.favorite_folders if isinstance(f, str) and f]
+        self.favorite_folders = list(dict.fromkeys(favorites))[:MAX_FAVORITES]
+
+        if self.settings_version < 2:
+            # Nouveauté de la version 2 : sous-dossiers inclus par défaut.
+            self.include_subfolders = True
+        self.settings_version = SETTINGS_VERSION
         return self
 
     # --- lecture / écriture ----------------------------------------------
     @classmethod
     def from_dict(cls, data: dict) -> "Settings":
         known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in data.items() if k in known}).normalize()
+        values = {k: v for k, v in data.items() if k in known}
+        values.setdefault("settings_version", 1)
+        return cls(**values).normalize()
 
     def to_dict(self) -> dict:
         return asdict(self)
 
 
 def candidate_paths() -> list[Path]:
-    return [app_dir() / SETTINGS_FILENAME, user_config_dir() / SETTINGS_FILENAME]
+    return [d / SETTINGS_FILENAME for d in data_dirs()]
 
 
 def load_settings(paths: list[Path] | None = None) -> Settings:
@@ -98,7 +141,15 @@ def load_settings(paths: list[Path] | None = None) -> Settings:
                 data = json.load(fh)
             if isinstance(data, dict):
                 return Settings.from_dict(data)
+            raise ValueError("format inattendu")
+        except FileNotFoundError:
+            continue
         except (OSError, ValueError, TypeError):
+            # Fichier abîmé : on le garde de côté pour ne rien perdre, puis on continue.
+            try:
+                os.replace(path, Path(str(path) + ".bak"))
+            except OSError:
+                pass
             continue
     return Settings()
 

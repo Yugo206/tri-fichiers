@@ -109,7 +109,9 @@ def image_preview(item: FileItem) -> Preview:
                 except ValueError:
                     pass
                 exif_lines.append(("Photo prise le", str(date_taken)))
-            camera = " ".join(str(exif.get(k, "")).strip("\0 ") for k in (_EXIF_MAKE, _EXIF_MODEL)).strip()
+            make = str(exif.get(_EXIF_MAKE, "")).strip("\0 ")
+            model = str(exif.get(_EXIF_MODEL, "")).strip("\0 ")
+            camera = model if model.lower().startswith(make.lower()) else f"{make} {model}".strip()
             if camera:
                 exif_lines.append(("Appareil", camera))
         except Exception:

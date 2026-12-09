@@ -21,9 +21,26 @@ def draw() -> Image.Image:
     return img
 
 
+def splash(icon: Image.Image) -> Image.Image:
+    from PIL import ImageFont
+
+    img = Image.new("RGB", (460, 200), (28, 28, 28))
+    img.paste(icon.resize((112, 112), Image.Resampling.LANCZOS), (36, 44), icon.resize((112, 112)))
+    d = ImageDraw.Draw(img)
+    try:
+        title = ImageFont.truetype("DejaVuSans-Bold.ttf", 30)
+        small = ImageFont.truetype("DejaVuSans.ttf", 15)
+    except OSError:
+        title = small = ImageFont.load_default()
+    d.text((172, 68), "Tri Fichiers", fill=(236, 236, 236), font=title)
+    d.text((174, 114), "Chargement…", fill=(140, 140, 140), font=small)
+    return img
+
+
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     icon = draw()
+    splash(icon).save(OUT / "splash.png")
     icon.resize((256, 256), Image.Resampling.LANCZOS).save(OUT / "icon.png")
     icon.save(OUT / "icon.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     print("icônes écrites dans", OUT)

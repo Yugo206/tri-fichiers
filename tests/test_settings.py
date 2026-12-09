@@ -18,7 +18,27 @@ def test_invalid_values_fall_back_to_defaults(tmp_path):
     assert s.keep_action == "stay"
     assert s.theme == "dark"
     assert s.categories == ["image"]
-    assert s.include_subfolders is False
+    assert s.include_subfolders is True  # valeur invalide -> défaut
+
+
+def test_migration_from_version_1(tmp_path):
+    path = tmp_path / "p.json"
+    path.write_text('{"include_subfolders": false, "sort_order": "type", "theme": "light"}', encoding="utf-8")
+    s = load_settings([path])
+    assert s.include_subfolders is True  # nouveauté v2 : activé par défaut
+    assert (s.sort_order, s.group_by_type) == ("name", True)
+    assert s.theme == "light"
+    assert s.settings_version == 2
+
+
+def test_category_order_and_favorites_are_cleaned(tmp_path):
+    path = tmp_path / "p.json"
+    path.write_text('{"settings_version": 2, "category_order": ["video", "video", "zzz", "image"], '
+                    '"favorite_folders": ["A", "A", "", 3, "B"], "volume": 7}', encoding="utf-8")
+    s = load_settings([path])
+    assert s.category_order == ["video", "image", "audio", "document", "other"]
+    assert s.favorite_folders == ["A", "B"]
+    assert s.volume == 1.0
 
 
 def test_corrupted_file_and_fallback_location(tmp_path):
@@ -27,4 +47,5 @@ def test_corrupted_file_and_fallback_location(tmp_path):
     good = tmp_path / "good.json"
     save_settings(Settings(theme="light"), [good])
     assert load_settings([bad, good]).theme == "light"
+    assert (tmp_path / "bad.json.bak").exists()  # fichier abîmé mis de côté
     assert load_settings([tmp_path / "absent.json"]) == Settings()

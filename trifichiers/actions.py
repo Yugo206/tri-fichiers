@@ -50,6 +50,8 @@ def describe_os_error(exc: OSError, path: str) -> str:
     name = os.path.basename(path)
     if isinstance(exc, FileNotFoundError):
         return f"Le fichier « {name} » est introuvable (déjà déplacé ou supprimé ?)."
+    if getattr(exc, "winerror", None) == 112 or exc.errno == 28:
+        return f"Plus assez de place sur le disque pour déplacer « {name} »."
     if isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32, 33):
         return (
             f"Impossible de modifier « {name} » : il est peut-être ouvert dans un autre "
@@ -58,13 +60,54 @@ def describe_os_error(exc: OSError, path: str) -> str:
     return f"Erreur avec « {name} » : {exc.strerror or exc}"
 
 
+_TEMP_SUFFIX = ".trifichiers-copie"
+
+
+def safe_move(src: str, dest: str) -> str:
+    """Déplace un fichier sans risque de perte.
+
+    Sur le même disque : simple renommage (instantané).
+    Entre deux disques (ex. PC -> clé USB) : copie sous un nom temporaire, vérification
+    de la taille, renommage, puis seulement ensuite suppression de l'original.
+    """
+    if os.path.lexists(dest):
+        raise FileExistsError(dest)
+    try:
+        os.rename(src, dest)
+        return dest
+    except OSError as exc:
+        cross_device = exc.errno == 18 or getattr(exc, "winerror", None) == 17
+        if not cross_device:
+            raise
+    tmp = dest + _TEMP_SUFFIX
+    try:
+        shutil.copy2(src, tmp)
+        if os.path.getsize(tmp) != os.path.getsize(src):
+            raise OSError(f"copie incomplète de « {os.path.basename(src)} » (disque plein ?)")
+        os.rename(tmp, dest)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    try:
+        os.remove(src)
+    except OSError:
+        # L'original est bloqué : on annule la copie pour ne pas créer de doublon.
+        try:
+            os.remove(dest)
+        except OSError:
+            pass
+        raise
+    return dest
+
+
 def move_to_folder(src: str, dest_folder: str) -> str:
     """Déplace `src` dans `dest_folder` (créé si besoin) sans rien écraser."""
     try:
         os.makedirs(dest_folder, exist_ok=True)
-        dest = unique_path(dest_folder, os.path.basename(src))
-        shutil.move(src, dest)
-        return dest
+        return safe_move(src, unique_path(dest_folder, os.path.basename(src)))
     except OSError as exc:
         raise ActionError(describe_os_error(exc, src)) from exc
 
@@ -75,8 +118,7 @@ def move_back(current: str, original: str) -> str:
     try:
         os.makedirs(folder, exist_ok=True)
         dest = original if not os.path.lexists(original) else unique_path(folder, os.path.basename(original))
-        shutil.move(current, dest)
-        return dest
+        return safe_move(current, dest)
     except OSError as exc:
         raise ActionError(describe_os_error(exc, current)) from exc
 

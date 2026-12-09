@@ -3,7 +3,6 @@ name: Construire TriFichiers.exe
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -13,6 +12,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -29,17 +29,20 @@ jobs:
       - name: Tests (dont la vraie Corbeille Windows)
         run: python -m pytest -v
 
+      - name: Captures d'écran sous Windows
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python tools/captures.py captures
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-windows
+          path: captures/*.png
+          if-no-files-found: ignore
+
       - name: Construire le .exe
-        run: >
-          pyinstaller --noconfirm --clean --onefile --windowed
-          --name TriFichiers
-          --icon assets/icon.ico
-          --add-data "assets;assets"
-          --collect-data sv_ttk
-          --collect-all pypdfium2
-          --collect-all pypdfium2_raw
-          --collect-all pillow_heif
-          main.py
+        run: pyinstaller --noconfirm --clean TriFichiers.spec
 
       - name: Vérifier que le .exe démarre (auto-test)
         shell: pwsh
@@ -55,9 +58,19 @@ jobs:
           path: dist/TriFichiers.exe
           if-no-files-found: error
 
-      - name: Publier la version (tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/TriFichiers.exe
-          generate_release_notes: true
+      # Une « Release » est publiée automatiquement quand le numéro de version change
+      # sur la branche principale : c'est là que le programme va chercher ses mises à jour.
+      - name: Publier la nouvelle version
+        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(python -c "import trifichiers; print(trifichiers.__version__)")
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "La version $VERSION est déjà publiée."
+          else
+            (cd dist && sha256sum TriFichiers.exe | cut -d' ' -f1 > TriFichiers.exe.sha256)
+            gh release create "v$VERSION" dist/TriFichiers.exe dist/TriFichiers.exe.sha256 \
+              --title "Tri Fichiers $VERSION" --target "$GITHUB_SHA" --generate-notes
+          fi

@@ -94,20 +94,33 @@ def natural_key(text: str):
     return [(0, int(part), "") if part.isdigit() else (1, 0, part) for part in _natural_split.split(text.casefold())]
 
 
-def sort_items(items: list[FileItem], order: str) -> list[FileItem]:
+DEFAULT_CATEGORY_ORDER = ["image", "video", "audio", "document", "other"]
+
+
+def sort_items(
+    items: list[FileItem],
+    order: str,
+    category_order: list[str] | None = None,
+    group_by_type: bool = False,
+) -> list[FileItem]:
+    """Trie les fichiers ; si group_by_type, par type d'abord (dans l'ordre choisi)."""
     by_name = lambda it: natural_key(it.path)  # noqa: E731
     if order == "date_old":
-        return sorted(items, key=lambda it: (it.mtime, by_name(it)))
-    if order == "date_new":
-        return sorted(items, key=lambda it: (-it.mtime, by_name(it)))
-    if order == "size_big":
-        return sorted(items, key=lambda it: (-it.size, by_name(it)))
-    if order == "size_small":
-        return sorted(items, key=lambda it: (it.size, by_name(it)))
-    if order == "type":
-        cat_rank = {c: i for i, c in enumerate(CATEGORY_LABELS)}
-        return sorted(items, key=lambda it: (cat_rank.get(it.category, 99), it.extension, by_name(it)))
-    return sorted(items, key=by_name)
+        key = lambda it: (it.mtime, by_name(it))  # noqa: E731
+    elif order == "date_new":
+        key = lambda it: (-it.mtime, by_name(it))  # noqa: E731
+    elif order == "size_big":
+        key = lambda it: (-it.size, by_name(it))  # noqa: E731
+    elif order == "size_small":
+        key = lambda it: (it.size, by_name(it))  # noqa: E731
+    elif order == "type":  # ancien réglage
+        key, group_by_type = by_name, True
+    else:
+        key = by_name
+    if group_by_type:
+        rank = {c: i for i, c in enumerate(category_order or DEFAULT_CATEGORY_ORDER)}
+        return sorted(items, key=lambda it: (rank.get(it.category, 99), key(it)))
+    return sorted(items, key=key)
 
 
 def scan_folder(
@@ -117,6 +130,8 @@ def scan_folder(
     include_hidden: bool = False,
     categories: Iterable[str] | None = None,
     sort_order: str = "name",
+    category_order: list[str] | None = None,
+    group_by_type: bool = False,
     exclude_dirs: Iterable[str] = (),
     exclude_files: Iterable[str] = (),
 ) -> list[FileItem]:
@@ -157,7 +172,7 @@ def scan_folder(
                 items.append(FileItem(entry.path, st.st_size, st.st_mtime, cat))
             except OSError:
                 continue
-    return sort_items(items, sort_order)
+    return sort_items(items, sort_order, category_order, group_by_type)
 
 
 def human_size(size: float) -> str:

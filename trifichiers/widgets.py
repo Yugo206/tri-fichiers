@@ -1,0 +1,192 @@
+"""Petits composants d'interface sobres (dessinés sur Canvas)."""
+
+from __future__ import annotations
+
+import sys
+import tkinter as tk
+from tkinter import ttk
+
+FONT_FAMILY = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
+
+PALETTES = {
+    "dark": {
+        "bg": "#1c1c1c", "surface": "#262626", "hover": "#303030", "border": "#333333",
+        "text": "#ececec", "muted": "#8c8c8c", "faint": "#5a5a5a", "text_bg": "#222222",
+        "delete": "#f07167", "keep": "#5cc98a", "move": "#72a7ff", "skip": "#c8c8c8",
+        "track": "#3a3a3a", "fill": "#72a7ff", "banner": "#25303f",
+    },
+    "light": {
+        "bg": "#fafafa", "surface": "#ffffff", "hover": "#f0f0f0", "border": "#dedede",
+        "text": "#1f1f1f", "muted": "#6b6b6b", "faint": "#b5b5b5", "text_bg": "#ffffff",
+        "delete": "#d64541", "keep": "#23955a", "move": "#2c6fd1", "skip": "#4a4a4a",
+        "track": "#e2e2e2", "fill": "#2c6fd1", "banner": "#e8f0fc",
+    },
+}
+
+
+def rounded_rect(canvas: tk.Canvas, x1, y1, x2, y2, r, **kw):
+    pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
+           x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
+    return canvas.create_polygon(pts, smooth=True, **kw)
+
+
+class RoundButton(tk.Canvas):
+    """Bouton arrondi avec un libellé et un petit rappel de touche dessous."""
+
+    def __init__(self, master, text: str, hint: str = "", command=None, accent: str = "text",
+                 width: int = 150, height: int = 58, font_size: int = 12) -> None:
+        super().__init__(master, width=width, height=height, highlightthickness=0, bd=0, cursor="hand2")
+        self.text, self.hint, self.command, self.accent = text, hint, command, accent
+        self.w, self.h = width, height
+        self.font = (FONT_FAMILY, font_size, "bold")
+        self.hint_font = (FONT_FAMILY, 9)
+        self.palette = PALETTES["dark"]
+        self.enabled = True
+        self.hover = False
+        self.flashing = False
+        self.bind("<Enter>", lambda e: self._set_hover(True))
+        self.bind("<Leave>", lambda e: self._set_hover(False))
+        self.bind("<ButtonRelease-1>", self._on_click)
+        self._draw()
+
+    def set_palette(self, palette: dict) -> None:
+        self.palette = palette
+        self.configure(bg=palette["bg"])
+        self._draw()
+
+    def set_text(self, text: str, hint: str | None = None) -> None:
+        self.text = text
+        if hint is not None:
+            self.hint = hint
+        self._draw()
+
+    def set_enabled(self, enabled: bool) -> None:
+        if enabled != self.enabled:
+            self.enabled = enabled
+            self.configure(cursor="hand2" if enabled else "arrow")
+            self._draw()
+
+    def flash(self) -> None:
+        """Retour visuel quand l'action est déclenchée au clavier."""
+        self.flashing = True
+        self._draw()
+        self.after(140, self._end_flash)
+
+    def _end_flash(self) -> None:
+        self.flashing = False
+        self._draw()
+
+    def _set_hover(self, value: bool) -> None:
+        self.hover = value
+        self._draw()
+
+    def _on_click(self, event) -> None:
+        if self.enabled and self.command and 0 <= event.x <= self.w and 0 <= event.y <= self.h:
+            self.command()
+
+    def _draw(self) -> None:
+        p = self.palette
+        self.delete("all")
+        accent = p.get(self.accent, p["text"])
+        if self.flashing:
+            fill, outline, color, hint_color = accent, accent, p["bg"], p["bg"]
+        else:
+            fill = p["hover"] if self.hover and self.enabled else p["surface"]
+            outline = p["border"]
+            color = accent if self.enabled else p["faint"]
+            hint_color = p["muted"] if self.enabled else p["faint"]
+        rounded_rect(self, 1, 1, self.w - 2, self.h - 2, 14, fill=fill, outline=outline)
+        if self.hint:
+            self.create_text(self.w / 2, self.h / 2 - 8, text=self.text, fill=color, font=self.font)
+            self.create_text(self.w / 2, self.h / 2 + 13, text=self.hint, fill=hint_color, font=self.hint_font)
+        else:
+            self.create_text(self.w / 2, self.h / 2, text=self.text, fill=color, font=self.font)
+
+
+class SeekBar(tk.Canvas):
+    """Fine barre de progression cliquable (lecture vidéo / audio)."""
+
+    def __init__(self, master, on_seek=None, height: int = 16) -> None:
+        super().__init__(master, height=height, highlightthickness=0, bd=0, cursor="hand2")
+        self.on_seek = on_seek
+        self.fraction = 0.0
+        self.palette = PALETTES["dark"]
+        self.bind("<Configure>", lambda e: self._draw())
+        self.bind("<Button-1>", self._click)
+        self.bind("<B1-Motion>", self._click)
+
+    def set_palette(self, palette: dict) -> None:
+        self.palette = palette
+        self.configure(bg=palette["bg"])
+        self._draw()
+
+    def set_fraction(self, fraction: float) -> None:
+        fraction = max(0.0, min(1.0, fraction))
+        if abs(fraction - self.fraction) > 0.001:
+            self.fraction = fraction
+            self._draw()
+
+    def _click(self, event) -> None:
+        width = max(self.winfo_width(), 1)
+        if self.on_seek:
+            self.on_seek(max(0.0, min(1.0, event.x / width)))
+
+    def _draw(self) -> None:
+        self.delete("all")
+        w, h = self.winfo_width(), self.winfo_height()
+        y = h / 2
+        self.create_line(6, y, w - 6, y, fill=self.palette["track"], width=4, capstyle="round")
+        x = 6 + (w - 12) * self.fraction
+        if self.fraction > 0:
+            self.create_line(6, y, x, y, fill=self.palette["fill"], width=4, capstyle="round")
+        self.create_oval(x - 6, y - 6, x + 6, y + 6, fill=self.palette["fill"], outline="")
+
+
+class ScrollableFrame(ttk.Frame):
+    """Cadre qui défile à la molette quand son contenu dépasse la fenêtre."""
+
+    def __init__(self, master, **kw) -> None:
+        super().__init__(master, **kw)
+        self.canvas = tk.Canvas(self, highlightthickness=0, bd=0)
+        self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.inner = ttk.Frame(self.canvas, padding=(4, 4, 18, 12))
+        self._window = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.scrollbar.grid(row=0, column=1, sticky="ns")
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(0, weight=1)
+        self.inner.bind("<Configure>", self._update_region)
+        self.canvas.bind("<Configure>", self._fit_width)
+        self.bind_all("<MouseWheel>", self._wheel, add="+")
+        self.bind_all("<Button-4>", self._wheel, add="+")
+        self.bind_all("<Button-5>", self._wheel, add="+")
+
+    def set_background(self, color: str) -> None:
+        self.canvas.configure(bg=color)
+
+    def _update_region(self, _event=None) -> None:
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+    def _fit_width(self, event) -> None:
+        self.canvas.itemconfigure(self._window, width=event.width)
+
+    def _wheel(self, event) -> None:
+        if not self.winfo_ismapped():
+            return
+        widget = event.widget
+        while widget is not None:
+            if widget is self:
+                break
+            widget = getattr(widget, "master", None)
+        else:
+            return
+        if self.inner.winfo_height() <= self.canvas.winfo_height():
+            return
+        if getattr(event, "num", None) == 4:
+            step = -1
+        elif getattr(event, "num", None) == 5:
+            step = 1
+        else:
+            step = -1 if event.delta > 0 else 1
+        self.canvas.yview_scroll(step * 3, "units")

@@ -35,6 +35,24 @@ def self_test() -> int:
         assert [it.name for it in items] == ["a.jpg", "b.heic", "c.pdf", "d.txt"], items
         kinds = [build_preview(it).kind for it in items]
         assert kinds == ["image", "image", "image", "text"], kinds
+        # lecture vidéo (FFmpeg embarqué)
+        from ffpyplayer.pic import Image as FImage
+        from ffpyplayer.writer import MediaWriter
+
+        from trifichiers.media import MediaController, wait_first_frame
+
+        video = os.path.join(tmp, "e.mp4")
+        writer = MediaWriter(video, [{"pix_fmt_in": "rgb24", "width_in": 64, "height_in": 48, "codec": "mpeg4",
+                                      "frame_rate": (10, 1), "pix_fmt_out": "yuv420p"}])
+        for i in range(10):
+            writer.write_frame(img=FImage(plane_buffers=[bytes([i * 20, 80, 160]) * (64 * 48)], pix_fmt="rgb24",
+                                          size=(64, 48)), pts=i / 10, stream=0)
+        writer.close()
+        player = MediaController()
+        player.open(video, video=True, autoplay=True, volume=0, muted=True)
+        frame = wait_first_frame(player, 10)
+        player.close()
+        assert frame is not None and frame.size == (64, 48), frame
     import mutagen  # noqa: F401
     import sv_ttk
 
@@ -43,14 +61,24 @@ def self_test() -> int:
     sv_ttk.set_theme("dark")
     from trifichiers.app import TriFichiersApp
 
-    app = TriFichiersApp(root)
+    app = TriFichiersApp(root, check_updates=False)
     root.update()
     app.on_close()
     return 0
 
 
+def close_splash() -> None:
+    try:  # écran de chargement du .exe (PyInstaller --splash)
+        import pyi_splash  # type: ignore
+
+        pyi_splash.close()
+    except Exception:
+        pass
+
+
 def main() -> None:
     args = sys.argv[1:]
+    close_splash()
     if "--self-test" in args:
         try:
             code = self_test()

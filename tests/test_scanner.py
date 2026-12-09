@@ -67,3 +67,13 @@ def test_natural_key_and_size():
     assert human_size(500) == "500 octets"
     assert human_size(2048) == "2,0 Ko"
     assert human_size(5 * 1024 ** 3) == "5,0 Go"
+
+
+def test_custom_category_order(tmp_path):
+    for name in ("a.txt", "b.jpg", "c.mp4", "d.mp3", "e.exe"):
+        touch(tmp_path / name)
+    order = lambda **kw: [it.name for it in scan_folder(str(tmp_path), **kw)]  # noqa: E731
+    assert order() == ["a.txt", "b.jpg", "c.mp4", "d.mp3", "e.exe"]
+    assert order(group_by_type=True) == ["b.jpg", "c.mp4", "d.mp3", "a.txt", "e.exe"]
+    assert order(group_by_type=True, category_order=["video", "other", "image", "audio", "document"]) == \
+        ["c.mp4", "e.exe", "b.jpg", "d.mp3", "a.txt"]
