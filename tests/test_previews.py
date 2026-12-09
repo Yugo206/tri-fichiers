@@ -59,3 +59,10 @@ def test_broken_and_unknown_files_never_raise(tmp_path):
         assert p.kind == "info"
         assert p.details
     assert "impossible" in build_preview(item_for(tmp_path, "casse.jpg")).message
+
+
+def test_media_player_is_installed():
+    """Le lecteur vidéo doit être présent (sinon le .exe ne pourrait pas lire les vidéos)."""
+    from trifichiers.media import AVAILABLE
+
+    assert AVAILABLE, "ffpyplayer manquant : l'ajouter à requirements.txt"
