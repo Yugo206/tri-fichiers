@@ -1,0 +1,358 @@
+"""Opérations sur les fichiers : corbeille, déplacement, suppression et restauration.
+
+Sous Windows, la mise à la corbeille passe par SHFileOperationW (comme l'Explorateur).
+Pour pouvoir annuler (Ctrl+Z), on retrouve ensuite le fichier dans le dossier
+caché « $Recycle.Bin » du lecteur : chaque élément y est stocké sous la forme
+d'une paire $R…(le contenu) / $I…(les métadonnées dont le chemin d'origine).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import sys
+import time
+import urllib.parse
+from dataclasses import dataclass
+from pathlib import Path
+
+from .scanner import norm
+
+IS_WINDOWS = sys.platform == "win32"
+
+TRASH_FOLDER_NAME = "_A_supprimer"
+
+
+class ActionError(Exception):
+    """Erreur affichable à l'utilisateur."""
+
+
+# ---------------------------------------------------------------------------
+# Utilitaires de chemins
+# ---------------------------------------------------------------------------
+
+def unique_path(folder: str, name: str) -> str:
+    """Renvoie un chemin libre dans `folder` : « nom.ext », sinon « nom (2).ext »…"""
+    candidate = os.path.join(folder, name)
+    if not os.path.lexists(candidate):
+        return candidate
+    stem, ext = os.path.splitext(name)
+    n = 2
+    while True:
+        candidate = os.path.join(folder, f"{stem} ({n}){ext}")
+        if not os.path.lexists(candidate):
+            return candidate
+        n += 1
+
+
+def describe_os_error(exc: OSError, path: str) -> str:
+    name = os.path.basename(path)
+    if isinstance(exc, FileNotFoundError):
+        return f"Le fichier « {name} » est introuvable (déjà déplacé ou supprimé ?)."
+    if isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32, 33):
+        return (
+            f"Impossible de modifier « {name} » : il est peut-être ouvert dans un autre "
+            "programme, ou protégé. Ferme-le puis réessaie."
+        )
+    return f"Erreur avec « {name} » : {exc.strerror or exc}"
+
+
+def move_to_folder(src: str, dest_folder: str) -> str:
+    """Déplace `src` dans `dest_folder` (créé si besoin) sans rien écraser."""
+    try:
+        os.makedirs(dest_folder, exist_ok=True)
+        dest = unique_path(dest_folder, os.path.basename(src))
+        shutil.move(src, dest)
+        return dest
+    except OSError as exc:
+        raise ActionError(describe_os_error(exc, src)) from exc
+
+
+def move_back(current: str, original: str) -> str:
+    """Remet un fichier à son emplacement d'origine (renommé si la place est prise)."""
+    folder = os.path.dirname(original)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        dest = original if not os.path.lexists(original) else unique_path(folder, os.path.basename(original))
+        shutil.move(current, dest)
+        return dest
+    except OSError as exc:
+        raise ActionError(describe_os_error(exc, current)) from exc
+
+
+def delete_permanently(path: str) -> None:
+    try:
+        os.remove(path)
+    except PermissionError:
+        # Fichier en lecture seule : on retire l'attribut puis on réessaie.
+        try:
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+            os.remove(path)
+        except OSError as exc:
+            raise ActionError(describe_os_error(exc, path)) from exc
+    except OSError as exc:
+        raise ActionError(describe_os_error(exc, path)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Fichiers $I de la corbeille Windows (lisibles sur tout système, pour les tests)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class RecycleInfo:
+    original_path: str
+    size: int
+    deleted_filetime: int
+
+
+def parse_recycle_info(data: bytes) -> RecycleInfo | None:
+    """Décode un fichier $I (format Vista/7/8 = version 1, Windows 10/11 = version 2)."""
+    if len(data) < 24:
+        return None
+    version = int.from_bytes(data[0:8], "little")
+    size = int.from_bytes(data[8:16], "little")
+    filetime = int.from_bytes(data[16:24], "little")
+    if version == 1:
+        raw = data[24:24 + 520]
+    elif version == 2:
+        if len(data) < 28:
+            return None
+        length = int.from_bytes(data[24:28], "little")
+        raw = data[28:28 + length * 2]
+    else:
+        return None
+    path = raw.decode("utf-16-le", errors="replace").split("\0", 1)[0]
+    if not path:
+        return None
+    return RecycleInfo(path, size, filetime)
+
+
+def build_recycle_info(original_path: str, size: int, filetime: int = 0) -> bytes:
+    """Construit un fichier $I version 2 (utilisé par les tests)."""
+    encoded = (original_path + "\0").encode("utf-16-le")
+    return (
+        (2).to_bytes(8, "little")
+        + size.to_bytes(8, "little")
+        + filetime.to_bytes(8, "little")
+        + (len(encoded) // 2).to_bytes(4, "little")
+        + encoded
+    )
+
+
+def find_in_recycle_folders(original: str, folders: list[str]) -> tuple[str, str] | None:
+    """Cherche le couple ($R, $I) correspondant à `original`, le plus récent d'abord."""
+    target = norm(original)
+    ext = os.path.splitext(original)[1].lower()
+    candidates: list[tuple[float, str]] = []
+    for folder in folders:
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            continue
+        for entry in entries:
+            if not entry.name.upper().startswith("$I"):
+                continue
+            if os.path.splitext(entry.name)[1].lower() != ext:
+                continue
+            try:
+                candidates.append((entry.stat().st_mtime, entry.path))
+            except OSError:
+                continue
+    candidates.sort(reverse=True)
+    for _, info_path in candidates:
+        try:
+            with open(info_path, "rb") as fh:
+                info = parse_recycle_info(fh.read(4096))
+        except OSError:
+            continue
+        if info is None or norm(info.original_path) != target:
+            continue
+        base = os.path.basename(info_path)
+        data_path = os.path.join(os.path.dirname(info_path), "$R" + base[2:])
+        if os.path.lexists(data_path):
+            return data_path, info_path
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Spécifique Windows
+# ---------------------------------------------------------------------------
+
+if IS_WINDOWS:  # pragma: no cover - testé sur la CI Windows
+    import ctypes
+    from ctypes import wintypes
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    _advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+
+    class _SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [
+            ("hwnd", wintypes.HWND),
+            ("wFunc", wintypes.UINT),
+            ("pFrom", wintypes.LPCWSTR),
+            ("pTo", wintypes.LPCWSTR),
+            ("fFlags", ctypes.c_uint16),
+            ("fAnyOperationsAborted", wintypes.BOOL),
+            ("hNameMappings", ctypes.c_void_p),
+            ("lpszProgressTitle", wintypes.LPCWSTR),
+        ]
+
+    _shell32.SHFileOperationW.argtypes = [ctypes.POINTER(_SHFILEOPSTRUCTW)]
+    _shell32.SHFileOperationW.restype = ctypes.c_int
+    _kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
+    _kernel32.GetDriveTypeW.restype = wintypes.UINT
+    _kernel32.GetLongPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    _kernel32.GetLongPathNameW.restype = wintypes.DWORD
+    _kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    _kernel32.LocalFree.restype = ctypes.c_void_p
+    _advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    _advapi32.OpenProcessToken.restype = wintypes.BOOL
+    _advapi32.GetTokenInformation.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)
+    ]
+    _advapi32.GetTokenInformation.restype = wintypes.BOOL
+    _advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    _advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+
+    _FO_DELETE = 0x0003
+    _FOF_SILENT = 0x0004
+    _FOF_NOCONFIRMATION = 0x0010
+    _FOF_ALLOWUNDO = 0x0040
+    _FOF_NOERRORUI = 0x0400
+    _FOF_WANTNUKEWARNING = 0x4000  # prévient si Windows devait supprimer définitivement
+    _DRIVE_FIXED = 3
+
+    def long_path(path: str) -> str:
+        buf = ctypes.create_unicode_buffer(32768)
+        n = _kernel32.GetLongPathNameW(path, buf, len(buf))
+        return buf.value if 0 < n < len(buf) else path
+
+    def _current_user_sid() -> str | None:
+        token = wintypes.HANDLE()
+        if not _advapi32.OpenProcessToken(_kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+            return None
+        try:
+            size = wintypes.DWORD(0)
+            _advapi32.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))
+            if not size.value:
+                return None
+            buf = ctypes.create_string_buffer(size.value)
+            if not _advapi32.GetTokenInformation(token, 1, buf, size, ctypes.byref(size)):
+                return None
+            psid = ctypes.cast(buf, ctypes.POINTER(ctypes.c_void_p))[0]
+            sid_text = wintypes.LPWSTR()
+            if not _advapi32.ConvertSidToStringSidW(psid, ctypes.byref(sid_text)):
+                return None
+            try:
+                return sid_text.value
+            finally:
+                _kernel32.LocalFree(ctypes.cast(sid_text, ctypes.c_void_p))
+        finally:
+            _kernel32.CloseHandle(token)
+
+    def _recycle_folders(path: str) -> list[str]:
+        drive = os.path.splitdrive(path)[0]
+        base = os.path.join(drive + os.sep, "$Recycle.Bin")
+        folders: list[str] = []
+        try:
+            sid = _current_user_sid()
+        except Exception:
+            sid = None
+        if sid:
+            folders.append(os.path.join(base, sid))
+        try:
+            for entry in os.scandir(base):
+                if entry.path not in folders:
+                    folders.append(entry.path)
+        except OSError:
+            pass
+        return folders
+
+    def has_recycle_bin(path: str) -> bool:
+        path = os.path.abspath(path)
+        if path.startswith("\\\\"):
+            return False  # chemin réseau
+        drive = os.path.splitdrive(path)[0]
+        if not drive:
+            return False
+        return _kernel32.GetDriveTypeW(drive + "\\") == _DRIVE_FIXED
+
+    def send_to_trash(path: str, owner_hwnd: int = 0) -> tuple[str | None, str | None]:
+        """Met le fichier à la corbeille. Renvoie (chemin $R, chemin $I) si retrouvés."""
+        path = long_path(os.path.abspath(path))
+        if not os.path.lexists(path):
+            raise ActionError(describe_os_error(FileNotFoundError(), path))
+        op = _SHFILEOPSTRUCTW(
+            hwnd=owner_hwnd or None,
+            wFunc=_FO_DELETE,
+            pFrom=path + "\0",  # double zéro final exigé par l'API
+            pTo=None,
+            fFlags=_FOF_ALLOWUNDO | _FOF_NOCONFIRMATION | _FOF_NOERRORUI | _FOF_SILENT | _FOF_WANTNUKEWARNING,
+        )
+        result = _shell32.SHFileOperationW(ctypes.byref(op))
+        if op.fAnyOperationsAborted:
+            raise ActionError("Suppression annulée.")
+        if result != 0 or os.path.lexists(path):
+            raise ActionError(
+                f"Impossible de mettre « {os.path.basename(path)} » à la corbeille "
+                f"(code {result:#x}). Le fichier est peut-être ouvert dans un autre programme."
+            )
+        found = find_in_recycle_folders(path, _recycle_folders(path))
+        return found if found else (None, None)
+
+    def restore_from_trash(data_path: str, info_path: str | None, original: str) -> str:
+        dest = move_back(data_path, original)
+        if info_path:
+            try:
+                os.remove(info_path)
+            except OSError:
+                pass
+        return dest
+
+else:
+    # Hors Windows (développement / Linux) : corbeille au format freedesktop.
+
+    def long_path(path: str) -> str:
+        return path
+
+    def has_recycle_bin(path: str) -> bool:
+        return True
+
+    def _trash_base() -> Path:
+        data_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+        return Path(data_home) / "Trash"
+
+    def send_to_trash(path: str, owner_hwnd: int = 0) -> tuple[str | None, str | None]:
+        path = os.path.abspath(path)
+        if not os.path.lexists(path):
+            raise ActionError(describe_os_error(FileNotFoundError(), path))
+        base = _trash_base()
+        files_dir, info_dir = base / "files", base / "info"
+        try:
+            files_dir.mkdir(parents=True, exist_ok=True)
+            info_dir.mkdir(parents=True, exist_ok=True)
+            dest = unique_path(str(files_dir), os.path.basename(path))
+            info_path = info_dir / (os.path.basename(dest) + ".trashinfo")
+            info_path.write_text(
+                "[Trash Info]\n"
+                f"Path={urllib.parse.quote(path)}\n"
+                f"DeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S')}\n",
+                encoding="utf-8",
+            )
+            shutil.move(path, dest)
+        except OSError as exc:
+            raise ActionError(describe_os_error(exc, path)) from exc
+        return dest, str(info_path)
+
+    def restore_from_trash(data_path: str, info_path: str | None, original: str) -> str:
+        dest = move_back(data_path, original)
+        if info_path:
+            try:
+                os.remove(info_path)
+            except OSError:
+                pass
+        return dest

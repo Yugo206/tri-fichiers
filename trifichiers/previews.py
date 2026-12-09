@@ -1,0 +1,327 @@
+"""Préparation des aperçus (exécutée dans un thread, sans toucher à l'interface)."""
+
+from __future__ import annotations
+
+import datetime as _dt
+import os
+import re
+import zipfile
+from dataclasses import dataclass, field
+from xml.etree import ElementTree
+
+from .scanner import FileItem, human_size
+
+try:
+    from PIL import Image, ImageOps
+    Image.MAX_IMAGE_PIXELS = 400_000_000
+except ImportError:  # pragma: no cover
+    Image = None
+    ImageOps = None
+
+try:  # photos HEIC des iPhone
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+except Exception:  # pragma: no cover
+    pass
+
+MAX_IMAGE_SIDE = 2400
+TEXT_PREVIEW_BYTES = 64 * 1024
+TEXT_PREVIEW_CHARS = 20_000
+
+TEXT_EXTENSIONS = {
+    ".txt", ".md", ".csv", ".log", ".json", ".xml", ".html", ".htm", ".ini", ".cfg",
+    ".py", ".js", ".css", ".bat", ".cmd", ".ps1", ".yaml", ".yml", ".srt", ".sub",
+    ".tsv", ".sql", ".nfo", ".reg", ".toml",
+}
+
+TYPE_NAMES = {
+    "image": "Image",
+    "video": "Vidéo",
+    "audio": "Audio",
+    "document": "Document",
+    "other": "Fichier",
+}
+
+
+@dataclass
+class Preview:
+    kind: str  # "image" | "text" | "info"
+    image: object | None = None  # PIL.Image
+    text: str | None = None
+    details: list[tuple[str, str]] = field(default_factory=list)
+    message: str = ""  # texte affiché quand il n'y a pas d'aperçu
+    playable_audio: bool = False
+
+
+def format_date(timestamp: float) -> str:
+    try:
+        return _dt.datetime.fromtimestamp(timestamp).strftime("%d/%m/%Y à %H:%M")
+    except (OSError, OverflowError, ValueError):
+        return "?"
+
+
+def format_duration(seconds: float) -> str:
+    seconds = int(round(seconds))
+    h, rest = divmod(seconds, 3600)
+    m, s = divmod(rest, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def base_details(item: FileItem) -> list[tuple[str, str]]:
+    ext = item.extension.lstrip(".").upper() or "sans extension"
+    return [
+        ("Type", f"{TYPE_NAMES.get(item.category, 'Fichier')} ({ext})"),
+        ("Taille", human_size(item.size)),
+        ("Modifié le", format_date(item.mtime)),
+        ("Dossier", item.folder),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Images
+# ---------------------------------------------------------------------------
+
+_EXIF_DATE_ORIGINAL = 36867
+_EXIF_MODEL = 272
+_EXIF_MAKE = 271
+
+
+def _prepare_image(img):
+    img = ImageOps.exif_transpose(img)
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGBA" if "A" in img.getbands() or img.mode == "P" else "RGB")
+    img.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))
+    return img
+
+
+def image_preview(item: FileItem) -> Preview:
+    details = base_details(item)
+    with Image.open(item.path) as img:
+        width, height = img.size
+        frames = getattr(img, "n_frames", 1)
+        exif_lines = []
+        try:
+            exif = img.getexif()
+            date_taken = exif.get_ifd(0x8769).get(_EXIF_DATE_ORIGINAL) or exif.get(306)
+            if date_taken:
+                try:
+                    date_taken = _dt.datetime.strptime(str(date_taken), "%Y:%m:%d %H:%M:%S").strftime("%d/%m/%Y à %H:%M")
+                except ValueError:
+                    pass
+                exif_lines.append(("Photo prise le", str(date_taken)))
+            camera = " ".join(str(exif.get(k, "")).strip("\0 ") for k in (_EXIF_MAKE, _EXIF_MODEL)).strip()
+            if camera:
+                exif_lines.append(("Appareil", camera))
+        except Exception:
+            pass
+        if img.format == "JPEG":
+            img.draft("RGB", (MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))
+        img.load()
+        prepared = _prepare_image(img)
+    details.insert(1, ("Dimensions", f"{width} × {height} pixels"))
+    if frames > 1:
+        details.insert(2, ("Animation", f"{frames} images"))
+    details[2:2] = exif_lines
+    return Preview("image", image=prepared, details=details)
+
+
+# ---------------------------------------------------------------------------
+# Documents
+# ---------------------------------------------------------------------------
+
+def pdf_preview(item: FileItem) -> Preview:
+    import pypdfium2 as pdfium
+
+    details = base_details(item)
+    pdf = pdfium.PdfDocument(item.path)
+    try:
+        pages = len(pdf)
+        details.insert(1, ("Pages", str(pages)))
+        if pages == 0:
+            return Preview("info", details=details, message="PDF vide")
+        page = pdf[0]
+        try:
+            width, height = page.get_size()
+            scale = min(3.0, 1600 / max(width, height, 1))
+            bitmap = page.render(scale=scale)
+            try:
+                image = bitmap.to_pil().convert("RGB")
+            finally:
+                bitmap.close()
+        finally:
+            page.close()
+    finally:
+        pdf.close()
+    return Preview("image", image=image, details=details)
+
+
+def decode_text(data: bytes) -> str:
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data[3:].decode("utf-8", errors="replace")
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        if exc.start >= len(data) - 3:  # caractère coupé par la limite de lecture
+            return data[:exc.start].decode("utf-8", errors="replace")
+    return data.decode("cp1252", errors="replace")
+
+
+def text_preview(item: FileItem) -> Preview:
+    with open(item.path, "rb") as fh:
+        data = fh.read(TEXT_PREVIEW_BYTES)
+    if b"\0" in data[:4096] and not data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return Preview("info", details=base_details(item), message="Fichier binaire : pas d'aperçu texte.")
+    text = decode_text(data)
+    if item.size > TEXT_PREVIEW_BYTES:
+        text += "\n\n[…] (aperçu limité au début du fichier)"
+    return Preview("text", text=text, details=base_details(item))
+
+
+_W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_ODF_TEXT_NS = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+
+
+def docx_text(path: str) -> str:
+    with zipfile.ZipFile(path) as zf:
+        root = ElementTree.fromstring(zf.read("word/document.xml"))
+    paragraphs = []
+    for para in root.iter(_W_NS + "p"):
+        parts = []
+        for node in para.iter():
+            if node.tag == _W_NS + "t" and node.text:
+                parts.append(node.text)
+            elif node.tag == _W_NS + "tab":
+                parts.append("\t")
+            elif node.tag in (_W_NS + "br", _W_NS + "cr"):
+                parts.append("\n")
+        paragraphs.append("".join(parts))
+    return "\n".join(paragraphs)
+
+
+def odt_text(path: str) -> str:
+    with zipfile.ZipFile(path) as zf:
+        root = ElementTree.fromstring(zf.read("content.xml"))
+    paragraphs = []
+    for para in root.iter():
+        if para.tag in (_ODF_TEXT_NS + "p", _ODF_TEXT_NS + "h"):
+            paragraphs.append("".join(para.itertext()))
+    return "\n".join(paragraphs)
+
+
+def rtf_text(path: str) -> str:
+    with open(path, "rb") as fh:
+        raw = fh.read(TEXT_PREVIEW_BYTES).decode("cp1252", errors="replace")
+    raw = re.sub(r"\\par[d]?", "\n", raw)
+    raw = re.sub(r"\{\\\*[^{}]*\}", "", raw)
+    raw = re.sub(r"\\'([0-9a-fA-F]{2})", lambda m: bytes([int(m.group(1), 16)]).decode("cp1252", "replace"), raw)
+    raw = re.sub(r"\\[a-zA-Z]+-?\d* ?", "", raw)
+    return re.sub(r"[{}]", "", raw).strip()
+
+
+def office_preview(item: FileItem) -> Preview:
+    ext = item.extension
+    text = {".docx": docx_text, ".odt": odt_text, ".rtf": rtf_text}[ext](item.path)
+    text = text.strip() or "(document sans texte)"
+    if len(text) > TEXT_PREVIEW_CHARS:
+        text = text[:TEXT_PREVIEW_CHARS] + "\n\n[…]"
+    return Preview("text", text=text, details=base_details(item))
+
+
+# ---------------------------------------------------------------------------
+# Audio / vidéo
+# ---------------------------------------------------------------------------
+
+def _cover_from_tags(media) -> bytes | None:
+    try:
+        tags = media.tags
+        if tags is None:
+            pictures = getattr(media, "pictures", None)
+            return pictures[0].data if pictures else None
+        if hasattr(tags, "getall"):  # ID3 (mp3)
+            apic = tags.getall("APIC")
+            if apic:
+                return apic[0].data
+        if "covr" in tags:  # MP4 / M4A
+            return bytes(tags["covr"][0])
+        pictures = getattr(media, "pictures", None)  # FLAC
+        if pictures:
+            return pictures[0].data
+    except Exception:
+        return None
+    return None
+
+
+def media_preview(item: FileItem) -> Preview:
+    details = base_details(item)
+    preview = Preview("info", details=details)
+    preview.playable_audio = item.category == "audio"
+    preview.message = "Vidéo : utilise « Ouvrir » pour la regarder." if item.category == "video" else "Fichier audio"
+    try:
+        import mutagen
+
+        media = mutagen.File(item.path)
+    except Exception:
+        media = None
+    if media is None:
+        return preview
+    info = getattr(media, "info", None)
+    length = getattr(info, "length", 0) or 0
+    if length:
+        details.insert(1, ("Durée", format_duration(length)))
+    bitrate = getattr(info, "bitrate", 0) or 0
+    if bitrate and item.category == "audio":
+        details.insert(2, ("Qualité", f"{bitrate // 1000} kbit/s"))
+    try:
+        import mutagen
+
+        easy = mutagen.File(item.path, easy=True)
+        tags = easy.tags if easy is not None else None
+    except Exception:
+        tags = None
+    if tags:
+        for key, label in (("title", "Titre"), ("artist", "Artiste"), ("album", "Album")):
+            try:
+                value = tags.get(key)
+            except Exception:
+                value = None
+            if value:
+                details.insert(1, (label, ", ".join(str(v) for v in value)))
+    cover = _cover_from_tags(media)
+    if cover and Image is not None:
+        import io
+
+        try:
+            with Image.open(io.BytesIO(cover)) as img:
+                img.load()
+                preview.image = _prepare_image(img)
+                preview.kind = "image"
+        except Exception:
+            pass
+    return preview
+
+
+# ---------------------------------------------------------------------------
+
+def build_preview(item: FileItem) -> Preview:
+    """Construit l'aperçu d'un fichier. Ne lève jamais d'exception."""
+    try:
+        ext = item.extension
+        if item.category == "image" and Image is not None:
+            return image_preview(item)
+        if ext == ".pdf":
+            return pdf_preview(item)
+        if ext in (".docx", ".odt", ".rtf"):
+            return office_preview(item)
+        if ext in TEXT_EXTENSIONS:
+            return text_preview(item)
+        if item.category in ("audio", "video"):
+            return media_preview(item)
+        return Preview("info", details=base_details(item), message="Pas d'aperçu pour ce type de fichier.\nUtilise « Ouvrir » pour le voir.")
+    except Exception as exc:  # fichier abîmé, format non pris en charge…
+        try:
+            details = base_details(item)
+        except Exception:
+            details = []
+        return Preview("info", details=details, message=f"Aperçu impossible :\n{exc}")

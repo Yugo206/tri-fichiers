@@ -1,0 +1,5 @@
+Pillow>=10.0
+pillow-heif>=0.16
+pypdfium2>=4.0
+mutagen>=1.47
+sv-ttk>=2.6
