@@ -1265,7 +1265,8 @@ class TriFichiersApp:
             log.info("mise à jour non disponible : %s", exc)
             if manual:
                 self.root.after(0, lambda: self.version_label.configure(
-                    text=f"Version {__version__} — impossible de vérifier (connexion internet ?)."))
+                    text=f"Version {__version__} — impossible de vérifier pour l'instant "
+                         "(pas d'internet, ou versions pas encore accessibles)."))
 
     def _update_up_to_date(self, manual: bool) -> None:
         if manual:
