@@ -9,6 +9,12 @@ on:
 permissions:
   contents: write
 
+# Deux envois rapprochés : seule la construction la plus récente continue
+# (évite que deux constructions publient la même version en même temps).
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     runs-on: windows-latest
