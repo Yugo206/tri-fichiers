@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -101,7 +102,7 @@ class TriFichiersApp:
         self._update_state = ""
 
         root.title(APP_NAME)
-        root.minsize(1000, 680)
+        root.minsize(900, 600)
         root.report_callback_exception = self._on_tk_error
         self._set_icon()
         self._apply_ttk_theme()
@@ -261,7 +262,7 @@ class TriFichiersApp:
         bottom.grid(row=3, column=0, sticky="ew", pady=(14, 0))
         bottom.columnconfigure(0, weight=1, uniform="cote")
         bottom.columnconfigure(2, weight=1, uniform="cote")
-        self.btn_undo = RoundButton(bottom, "⟲  Annuler", "Ctrl+Z", command=self.do_undo, width=118,
+        self.btn_undo = RoundButton(bottom, "Annuler", "Ctrl+Z", command=self.do_undo, width=118,
                                     height=58, font_size=10)
         self.btn_undo.grid(row=0, column=0, sticky="w")
         actions = ttk.Frame(bottom)
@@ -1348,14 +1349,28 @@ class TriFichiersApp:
             self._status_job = self.root.after(7000, lambda: self.status_label.configure(text=""))
 
     def _restore_geometry(self) -> None:
-        geometry = self.settings.window_geometry
-        if geometry:
+        """Taille de fenêtre qui tient toujours dans l'écran (barre des tâches comprise)."""
+        screen_w, screen_h = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        max_w, max_h = screen_w - 40, screen_h - 110
+        if max_w < 1100 or max_h < 700:
+            # petit écran (portable) : fenêtre agrandie
             try:
-                self.root.geometry(geometry)
+                self.root.state("zoomed")
                 return
             except tk.TclError:
-                pass
-        self.root.geometry("1220x800")
+                self.root.geometry(f"{screen_w}x{screen_h - 80}+0+0")
+                return
+        match = re.match(r"(\d+)x(\d+)([+-]-?\d+)?([+-]-?\d+)?", self.settings.window_geometry or "")
+        width, height = (int(match.group(1)), int(match.group(2))) if match else (1220, 800)
+        width, height = min(max(width, 900), max_w), min(max(height, 600), max_h)
+        x = y = None
+        if match and match.group(3) and match.group(4):
+            x, y = int(match.group(3)), int(match.group(4))
+            if not (0 <= x <= screen_w - 200 and 0 <= y <= screen_h - 200):
+                x = y = None  # fenêtre sur un écran débranché : on la recentre
+        if x is None:
+            x, y = (screen_w - width) // 2, max(0, (screen_h - height) // 2 - 30)
+        self.root.geometry(f"{width}x{height}+{x}+{y}")
 
     def on_close(self, restart: bool = False) -> None:
         self._stop_media()

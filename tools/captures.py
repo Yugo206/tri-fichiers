@@ -184,7 +184,7 @@ def main() -> None:
     settings_mod.app_dir = lambda: WORK / "appdir"
     s = settings_mod.Settings(favorite_folders=[str(RANGEMENT / n) for n in
                                                 ("Albums famille", "Papiers importants", "Fonds d'écran")],
-                              window_geometry="1280x820+20+20")
+                              window_geometry="" if sys.platform == "win32" else "1280x820+20+20")
     settings_mod.save_settings(s)
 
     enable_dpi_awareness()
