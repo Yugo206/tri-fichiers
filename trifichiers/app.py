@@ -80,7 +80,7 @@ class TriFichiersApp:
     def __init__(self, root: tk.Tk, initial_folder: str | None = None, *, check_updates: bool = True) -> None:
         self.root = root
         setup_logging()
-        log.info("démarrage de %s %s", APP_NAME, __version__)
+        log.info("démarrage de %s %s (%s)", APP_NAME, __version__, getattr(sys, "_MEIPASS", "code source"))
         self.settings = load_settings()
         self.media = MediaController()
         self.updater = Updater()
@@ -114,6 +114,7 @@ class TriFichiersApp:
         self.duplicates = DuplicateIndex()
         self._dup_cancel: threading.Event | None = None
         self._path_moves: list[tuple[str, str]] = []
+        self._upcoming_names: list[str] = []
 
         root.title(APP_NAME)
         root.minsize(900, 600)
@@ -250,7 +251,8 @@ class TriFichiersApp:
         self.btn_mute.grid(row=0, column=3, padx=(8, 0))
 
         # panneau d'informations
-        info = ttk.Frame(middle, width=290)
+        info = self.info_panel = ttk.Frame(middle, width=290)
+        info.bind("<Configure>", lambda e: self._fit_info_panel())
         info.grid(row=0, column=1, sticky="ns")
         info.grid_propagate(False)
         info.columnconfigure(0, weight=1)
@@ -788,11 +790,25 @@ class TriFichiersApp:
                            f"« {TRASH_FOLDER_NAME} ».")
             elif mode == PERMANENT:
                 warning = "Clé USB : « Supprimer » efface définitivement le fichier."
-            names = [it.name for it in self.session.upcoming(3)]
-            self.upcoming_label.configure(text=("Ensuite :\n" + "\n".join(names)) if names else "")
+            self._upcoming_names = [it.name for it in self.session.upcoming(3)]
         else:
-            self.upcoming_label.configure(text="")
+            self._upcoming_names = []
         self.warning_label.configure(text=warning)
+        self._fit_info_panel()
+
+    def _fit_info_panel(self) -> None:
+        """Raccourcit la liste « Ensuite » quand la place manque (petits écrans)."""
+        panel, names = self.info_panel, self._upcoming_names
+        used = 0
+        for child in panel.grid_slaves():
+            if child is not self.upcoming_label:
+                pad = child.grid_info()["pady"]
+                used += child.winfo_reqheight() + (sum(pad) if isinstance(pad, tuple) else 2 * int(pad))
+        for count in range(len(names), -1, -1):
+            text = "Ensuite :\n" + "\n".join(names[:count]) if count else ""
+            self.upcoming_label.configure(text=text)
+            if not count or used + self.upcoming_label.winfo_reqheight() <= panel.winfo_height():
+                break
 
     def _show_only(self, widget) -> None:
         for w in (self.canvas, self.text_frame, self.message_frame):
@@ -836,6 +852,10 @@ class TriFichiersApp:
             self.hint_label.configure(text="F2 : renommer")
 
     def _set_badges(self, item: FileItem | None) -> None:
+        self._fill_badges(item)
+        self.root.after_idle(self._fit_info_panel)  # une fois les hauteurs calculées
+
+    def _fill_badges(self, item: FileItem | None) -> None:
         """Signalements sous les détails : doublon, photo floue ou sombre."""
         for child in self.badges_frame.winfo_children():
             child.destroy()
@@ -1716,6 +1736,8 @@ class TriFichiersApp:
                                           "à la fermeture.")
         self.show_banner("update", f"La version {version} est prête. Elle s'installera toute seule à la fermeture.",
                          [("Redémarrer maintenant", self.restart_for_update)])
+        if os.environ.get("TRIFICHIERS_TEST_RESTART") == "1":  # essai automatique (tools/essai_mise_a_jour.py)
+            self.root.after(500, self.restart_for_update)
 
     def restart_for_update(self) -> None:
         self.on_close(restart=True)

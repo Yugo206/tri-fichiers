@@ -1,4 +1,4 @@
-"""Nouveautés 1.2 : doublons, photos ratées, rotation, renommage, vider _A_supprimer, dépôt privé."""
+"""Nouveautés 1.2 : doublons, photos ratées, rotation, renommage, vider _A_supprimer, mises à jour."""
 
 import os
 import random
@@ -19,7 +19,6 @@ from trifichiers.settings import Settings
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
-    monkeypatch.delenv("TRIFICHIERS_GITHUB_TOKEN", raising=False)
 
 
 def items_of(folder):
@@ -228,19 +227,17 @@ def test_empty_trash_folder(tmp_path):
     assert (d / "c.txt").exists()
 
 
-# --- dépôt privé -----------------------------------------------------------------------
+# --- mises à jour ---------------------------------------------------------------
 
-def test_token_only_sent_to_github_api(monkeypatch):
-    monkeypatch.setenv("TRIFICHIERS_GITHUB_TOKEN", "jeton-de-test")
-    api = updater._request("https://api.github.com/repos/x/y/releases/latest")
-    assert api.unredirected_hdrs.get("Authorization") == "Bearer jeton-de-test"
-    assert "Authorization" not in api.headers  # pas retransmis après une redirection
-    other = updater._request("https://objects.githubusercontent.com/fichier")
-    assert other.get_header("Authorization") is None
-    asset = {"url": "https://api.github.com/repos/x/y/releases/assets/1",
-             "browser_download_url": "https://github.com/x/y/releases/download/v1/TriFichiers.exe"}
-    assert updater._asset_url(asset) == asset["url"]
-    monkeypatch.delenv("TRIFICHIERS_GITHUB_TOKEN")
-    monkeypatch.setattr(updater, "_token", lambda: "")
-    assert updater._asset_url(asset) == asset["browser_download_url"]
-    assert updater._request(asset["url"]).get_header("Authorization") is None
+def test_update_address_does_not_depend_on_repository_name():
+    assert updater.LATEST_URL == f"https://api.github.com/repositories/{updater.REPO_ID}/releases/latest"
+
+
+def test_restart_starts_a_fresh_program(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda cmd, **kw: calls.append((cmd, kw)))
+    exe = tmp_path / "TriFichiers.exe"
+    updater.Updater(str(exe)).restart(["C:/Photos"])
+    (cmd, kw), = calls
+    assert cmd == [str(exe), "C:/Photos"]
+    assert kw["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"

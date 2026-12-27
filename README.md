@@ -60,23 +60,6 @@ l'icône** du `.exe` pour l'ouvrir directement.
 > Le programme n'est pas signé numériquement : au premier lancement, Windows SmartScreen peut afficher
 > « Windows a protégé votre ordinateur ». Cliquer sur **Informations complémentaires** puis **Exécuter quand même**.
 
-## Mise à jour automatique avec un dépôt privé
-
-Tant que le dépôt est privé, le programme a besoin d'un jeton GitHub **en lecture seule** pour voir les
-nouvelles versions. À faire une seule fois :
-
-1. GitHub → photo de profil → **Settings** → **Developer settings** → **Personal access tokens** →
-   **Fine-grained tokens** → **Generate new token**.
-2. Nom : `TriFichiers mises à jour` ; **Expiration** : la plus longue possible ;
-   **Repository access** : *Only select repositories* → ce dépôt ;
-   **Permissions** → **Repository permissions** → **Contents** : *Read-only*. Puis **Generate token** et copier le jeton.
-3. Dans ce dépôt : **Settings** → **Secrets and variables** → **Actions** → **New repository secret** :
-   nom `UPDATE_TOKEN`, valeur = le jeton.
-
-Les `.exe` construits ensuite contiennent ce jeton. Il permet seulement de **lire** ce dépôt (pas de le modifier).
-Quand il expire, recommencer ces étapes : les `.exe` plus anciens devront alors être remplacés une fois à la main.
-Si le dépôt devient public, rien de tout cela n'est nécessaire.
-
 ## Publier une nouvelle version
 
 Changer le numéro dans `trifichiers/__init__.py` (`__version__`) sur la branche principale :

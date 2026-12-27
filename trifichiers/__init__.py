@@ -1,4 +1,4 @@
 """Tri Fichiers : trier ses fichiers un par un (garder / supprimer)."""
 
 APP_NAME = "Tri Fichiers"
-__version__ = "1.2.0"
+__version__ = "1.2.1"
