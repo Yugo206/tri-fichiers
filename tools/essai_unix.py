@@ -39,8 +39,10 @@ def place(source: pathlib.Path, target: pathlib.Path) -> None:
     if MAC:
         shutil.rmtree(target, ignore_errors=True)
         subprocess.run(["ditto", str(source), str(target)], check=True)
-    else:
-        shutil.copy2(source, target)
+    else:  # par renommage : l'image précédente peut mettre un instant à se démonter
+        fresh = target.with_name("copie")
+        shutil.copy2(source, fresh)
+        os.replace(fresh, target)
 
 
 def is_new(program: pathlib.Path, update: pathlib.Path) -> bool:
