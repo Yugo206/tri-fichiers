@@ -6,6 +6,7 @@ Usage : python tools/captures.py <dossier_de_sortie>
 
 from __future__ import annotations
 
+import faulthandler
 import math
 import os
 import pathlib
@@ -21,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "captures").resolve()
 if os.environ.get("CI") and sys.platform == "win32":
     WORK = pathlib.Path("C:/Mes fichiers")  # chemin plus parlant sur les images
-    WORK.mkdir()
+    WORK.mkdir(exist_ok=True)
 else:
     WORK = pathlib.Path(tempfile.mkdtemp(prefix="trifichiers_demo_"))
 DEMO = WORK / "Photos de famille"
@@ -182,6 +183,7 @@ def build_demo():
 # ---------------------------------------------------------------------------
 
 def main() -> None:
+    faulthandler.dump_traceback_later(200, exit=True)  # en cas de blocage, dire où
     build_demo()
     OUT.mkdir(parents=True, exist_ok=True)
 

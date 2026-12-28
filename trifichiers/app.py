@@ -176,12 +176,14 @@ class TriFichiersApp:
     def _set_icon(self) -> None:
         try:
             if IS_WINDOWS:
-                self.root.iconbitmap(default=resource_path(os.path.join("assets", "icon.ico")))
+                icon = resource_path(os.path.join("assets", "icon.ico"))
+                self.root.iconbitmap(default=icon)  # les fenêtres à venir
+                self.root.iconbitmap(icon)  # celle-ci, déjà créée
             elif not IS_MAC:  # sur Mac, l'icône vient de l'application elle-même
                 self._icon_img = tk.PhotoImage(file=resource_path(os.path.join("assets", "icon.png")))
                 self.root.iconphoto(True, self._icon_img)
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("icône de la fenêtre : %s", exc)
 
     def _build_ui(self) -> None:
         self.notebook = ttk.Notebook(self.root)

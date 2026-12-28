@@ -35,6 +35,10 @@ jobs:
       - name: Tests (dont la vraie Corbeille Windows)
         run: python -m pytest -v
 
+      - name: Fermetures répétées (vidéo, musique, onglets)
+        timeout-minutes: 5
+        run: python tools/essai_fermeture.py 24
+
       - name: Captures d'écran sous Windows
         continue-on-error: true
         timeout-minutes: 5
@@ -167,6 +171,10 @@ jobs:
           pyinstaller --noconfirm --clean TriFichiers.spec
           installer/linux.sh
 
+      - name: Fermetures répétées (vidéo, musique, onglets)
+        timeout-minutes: 5
+        run: xvfb-run -a python tools/essai_fermeture.py 24
+
       - name: Essai réel (démarrage et mises à jour)
         timeout-minutes: 10
         run: xvfb-run -a python tools/essai_unix.py dist/TriFichiers-linux-x86_64.AppImage dist/essai/TriFichiers-linux-x86_64.AppImage
@@ -199,6 +207,10 @@ jobs:
 
       - name: Tests (dont la vraie Corbeille du Mac)
         run: python -m pytest -v
+
+      - name: Fermetures répétées (vidéo, musique, onglets)
+        timeout-minutes: 5
+        run: python tools/essai_fermeture.py 48
 
       - name: Captures d'écran sous macOS
         continue-on-error: true
