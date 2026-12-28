@@ -29,6 +29,8 @@ from .scanner import CATEGORY_LABELS, FileItem, human_size, norm, scan_folder
 from .session import FOLDER_TRASH, KEEP_MOVE, MOVE, PERMANENT, RENAME, SKIP, TRASH, SortSession
 from .settings import (CATEGORY_KEYS, MAX_FAVORITES, ORGANIZE_MODES, SORT_ORDERS, candidate_paths,
                        load_settings, save_settings)
+from .installation import is_installed, register_running
+from .news import NewsTab
 from .updater import Updater, fetch_latest, is_newer
 from .widgets import FONT_FAMILY, PALETTES, RoundButton, ScrollableFrame, SeekBar
 
@@ -81,7 +83,9 @@ class TriFichiersApp:
     def __init__(self, root: tk.Tk, initial_folder: str | None = None, *, check_updates: bool = True) -> None:
         self.root = root
         setup_logging()
-        log.info("démarrage de %s %s (%s)", APP_NAME, __version__, getattr(sys, "_MEIPASS", "code source"))
+        log.info("démarrage de %s %s %s (%s)", APP_NAME, __version__, "installé" if is_installed() else "portable",
+                 getattr(sys, "_MEIPASS", "code source"))
+        register_running()
         self.settings = load_settings()
         self.media = MediaController()
         self.updater = Updater()
@@ -130,6 +134,7 @@ class TriFichiersApp:
         self.refresh()
         self.wizard: SetupWizard | None = None
         open_initial = (lambda: self.open_folder(initial_folder)) if initial_folder else None
+        self._announce_new_version(initial_folder is not None)
         if not self.settings.setup_done:
             self.wizard = SetupWizard(self, on_done=open_initial)
         elif open_initial:
@@ -173,7 +178,10 @@ class TriFichiersApp:
         self.tab_sort = ttk.Frame(self.notebook, padding=(14, 12, 14, 8))
         self.tab_settings = ScrollableFrame(self.notebook, padding=(10, 8, 0, 0))
         self.notebook.add(self.tab_sort, text="   Tri   ")
+        self.tab_news = NewsTab(self.notebook, on_close=lambda: self.notebook.select(self.tab_sort))
         self.notebook.add(self.tab_settings, text="   Paramètres   ")
+        self.notebook.add(self.tab_news, text="   Quoi de neuf ?   ")
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self._build_sort_tab()
         self._build_settings_tab(self.tab_settings.inner)
 
@@ -530,6 +538,7 @@ class TriFichiersApp:
             btn.set_palette(p)
         self.seekbar.set_palette(p)
         self.tab_settings.set_background(p["bg"])
+        self.tab_news.set_palette(p)
         self.banner.configure(bg=p["banner"])
         self.banner_buttons.configure(bg=p["banner"])
         self.banner_label.configure(bg=p["banner"], fg=p["text"])
@@ -1723,7 +1732,7 @@ class TriFichiersApp:
     def _update_worker(self, manual: bool) -> None:
         try:
             self.updater.cleanup()
-            info = fetch_latest()
+            info = fetch_latest(asset=self.updater.asset)
             if info is None or not is_newer(info.version):
                 self._update_state = ""
                 self.root.after(0, lambda: self._update_up_to_date(manual))
@@ -1750,9 +1759,31 @@ class TriFichiersApp:
         self.version_label.configure(text=f"Version {__version__} — la version {version} sera installée "
                                           "à la fermeture.")
         self.show_banner("update", f"La version {version} est prête. Elle s'installera toute seule à la fermeture.",
-                         [("Redémarrer maintenant", self.restart_for_update)])
+                         [("Quoi de neuf ?", self.show_news), ("Redémarrer maintenant", self.restart_for_update)])
+        self.tab_news.set_ready(version)
         if os.environ.get("TRIFICHIERS_TEST_RESTART") == "1":  # essai automatique (tools/essai_mise_a_jour.py)
             self.root.after(500, self.restart_for_update)
+
+    def show_news(self) -> None:
+        self.notebook.select(self.tab_news)
+
+    def _on_tab_changed(self, _event=None) -> None:
+        if self.notebook.select() == str(self.tab_news):
+            self.tab_news.load()
+
+    def _announce_new_version(self, opening_folder: bool) -> None:
+        """Au premier lancement après une mise à jour, montre ce qui a changé."""
+        previous, self.settings.last_version = self.settings.last_version, __version__
+        if previous == __version__:
+            return
+        if self.settings.setup_done:
+            save_settings(self.settings)
+            if is_newer(__version__, previous):
+                if opening_folder:  # ne pas cacher le tri (ni une vidéo en lecture) derrière un autre onglet
+                    self.show_banner("news", f"Tri Fichiers est passé en version {__version__}.",
+                                     [("Quoi de neuf ?", self.show_news)])
+                else:
+                    self.show_news()
 
     def restart_for_update(self) -> None:
         self.on_close(restart=True)

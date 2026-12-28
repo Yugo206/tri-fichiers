@@ -186,6 +186,7 @@ def main() -> None:
     from PIL import ImageGrab
 
     from trifichiers import settings as settings_mod
+    from trifichiers import __version__
     from trifichiers.app import TriFichiersApp, enable_dpi_awareness
     from trifichiers.session import FOLDER_TRASH
 
@@ -284,9 +285,14 @@ def main() -> None:
     add(1200, shot("13_reprise_du_tri"))
     add(100, lambda: (app.var_theme.set("light"), app.on_theme_changed()))
     add(1000, shot("14_theme_clair"))
-    add(100, lambda: app.show_banner("update", "La version 1.2.0 est prête. Elle s'installera toute seule "
-                                               "à la fermeture.", [("Redémarrer maintenant", lambda: None)]))
+    add(100, lambda: app.show_banner("update", f"La version {__version__} est prête. Elle s'installera toute seule "
+                                               "à la fermeture.", [("Quoi de neuf ?", app.show_news),
+                                                                   ("Redémarrer maintenant", lambda: None)]))
     add(500, shot("15_mise_a_jour_prete"))
+    add(100, app.show_news)
+    add(2500, shot("27_quoi_de_neuf_clair"))
+    add(100, lambda: (app.var_theme.set("dark"), app.on_theme_changed()))
+    add(800, shot("28_quoi_de_neuf"))
     add(100, lambda: app.on_close())
 
     t = 0

@@ -2,6 +2,7 @@
 
 Le fichier est placé à côté du .exe (mode portable, pratique sur clé USB).
 Si ce dossier n'est pas accessible en écriture, on se rabat sur %APPDATA%.
+La version installée utilise toujours %APPDATA% : les réglages survivent à une réinstallation.
 Un fichier abîmé est mis de côté (.bak) et remplacé par les réglages par défaut.
 """
 
@@ -12,6 +13,8 @@ import os
 import sys
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
+
+from .installation import is_installed
 
 SETTINGS_FILENAME = "TriFichiers_parametres.json"
 SETTINGS_VERSION = 2
@@ -50,13 +53,14 @@ def user_config_dir() -> Path:
 
 def data_dirs() -> list[Path]:
     """Dossiers où l'application peut écrire ses données, par ordre de préférence."""
-    return [app_dir(), user_config_dir()]
+    return [user_config_dir()] if is_installed() else [app_dir(), user_config_dir()]
 
 
 @dataclass
 class Settings:
     settings_version: int = SETTINGS_VERSION
     setup_done: bool = False  # configuration de la première ouverture terminée
+    last_version: str = ""  # dernière version ouverte : si elle change, on montre les nouveautés
     # "stay" = le fichier reste à sa place ; "move" = il est déplacé dans keep_folder
     keep_action: str = "stay"
     keep_folder: str = ""

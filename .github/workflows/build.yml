@@ -47,8 +47,23 @@ jobs:
           path: captures/*.png
           if-no-files-found: ignore
 
-      - name: Construire le .exe
-        run: pyinstaller --noconfirm --clean TriFichiers.spec
+      - name: Construire le .exe portable et la version installée
+        env:
+          TRIFICHIERS_ESSAI: "1"
+        run: |
+          pyinstaller --noconfirm --clean TriFichiers.spec
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python tools/empaqueter.py
+
+      - name: Construire l'installateur
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $version = python -c "import trifichiers; print(trifichiers.__version__)"
+          & $iscc /Qp "/DAppVersion=$version" installer\TriFichiers.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem dist -File | Select-Object Name, Length
 
       - name: Vérifier que le .exe démarre (auto-test)
         shell: pwsh
@@ -61,7 +76,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: TriFichiers-windows
-          path: dist/TriFichiers.exe
+          path: |
+            dist/TriFichiers.exe
+            dist/TriFichiers-Installation.exe
           if-no-files-found: error
 
       # Les programmes installés se mettent à jour tout seuls : on ne publie jamais une version
@@ -75,6 +92,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python tools/essai_mise_a_jour.py redemarrage dist/TriFichiers.exe dist/TriFichiers.exe
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Essai de la version installée (installation, mises à jour, désinstallation)
+        timeout-minutes: 15
+        env:
+          PYTHONUTF8: "1"
+          CAPTURES_INSTALL: captures-installation
+        run: python tools/essai_installation.py dist/TriFichiers.exe dist/TriFichiers-Installation.exe dist/essai/TriFichiers-installe.zip
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-installation
+          path: captures-installation/*.png
+          if-no-files-found: ignore
 
       - name: L'adresse des mises à jour désigne bien ce dépôt
         shell: bash
@@ -119,7 +150,21 @@ jobs:
           if gh release view "v$VERSION" > /dev/null 2>&1; then
             echo "La version $VERSION est déjà publiée."
           else
-            (cd dist && sha256sum TriFichiers.exe | cut -d' ' -f1 > TriFichiers.exe.sha256)
-            gh release create "v$VERSION" dist/TriFichiers.exe dist/TriFichiers.exe.sha256 \
-              --title "Tri Fichiers $VERSION" --target "$GITHUB_SHA" --generate-notes
+            FILES="TriFichiers-Installation.exe TriFichiers.exe TriFichiers-installe.zip"
+            cd dist
+            for f in $FILES; do sha256sum "$f" | cut -d' ' -f1 > "$f.sha256"; done
+            # La note de version, reprise par l'onglet « Quoi de neuf ? » du programme
+            (cd .. && PYTHONUTF8=1 python -m trifichiers.news "$VERSION") > note.md
+            cat >> note.md <<'FIN'
+
+          <!-- page GitHub -->
+          ## Quel fichier télécharger ?
+
+          - **`TriFichiers-Installation.exe`** : pour ton PC. S'installe dans le menu Démarrer et s'ouvre plus vite.
+          - **`TriFichiers.exe`** : version portable, sans installation, pour une clé USB.
+
+          Les autres fichiers servent aux mises à jour automatiques.
+          FIN
+            gh release create "v$VERSION" $FILES $(printf '%s.sha256 ' $FILES) \
+              --title "Tri Fichiers $VERSION" --target "$GITHUB_SHA" --notes-file note.md
           fi

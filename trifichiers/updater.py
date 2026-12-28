@@ -8,6 +8,10 @@ Fonctionnement (sans intervention) :
    en « .old.exe » (Windows l'autorise même s'il tourne) et le nouveau prend sa place ;
 4. au lancement suivant, l'ancien fichier est supprimé.
 
+La version installée (voir installation.py) suit les mêmes étapes avec un fichier .zip : son
+dossier « bin-<version> » est décompressé à côté de celui qui tourne, puis seul le petit .exe
+est échangé à la fermeture.
+
 Le dépôt est désigné par son numéro GitHub, qui ne change pas s'il est renommé.
 """
 
@@ -18,19 +22,24 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__
+from .installation import BIN_PREFIX, bin_dir
 
 log = logging.getLogger("trifichiers")
 
 REPO_ID = 1490216863  # numéro permanent de Yugo206/tri-fichiers
 LATEST_URL = os.environ.get("TRIFICHIERS_UPDATE_URL", f"https://api.github.com/repositories/{REPO_ID}/releases/latest")
-EXE_ASSET = "TriFichiers.exe"
+EXE_ASSET = "TriFichiers.exe"  # version portable
+ZIP_ASSET = "TriFichiers-installe.zip"  # version installée
 USER_AGENT = "TriFichiers-mise-a-jour"
 
 
@@ -57,69 +66,107 @@ def _get(url: str, timeout: float = 15.0, accept: str = "application/vnd.github+
     return urllib.request.urlopen(request, timeout=timeout)
 
 
-def fetch_latest(url: str = LATEST_URL, timeout: float = 15.0) -> UpdateInfo | None:
-    """Renvoie la dernière version publiée (ou None si introuvable)."""
+def fetch_latest(url: str = LATEST_URL, timeout: float = 15.0, asset: str = EXE_ASSET) -> UpdateInfo | None:
+    """Renvoie la dernière version publiée (ou None si introuvable), avec le fichier demandé."""
     with _get(url, timeout) as resp:
         data = json.load(resp)
     version = str(data.get("tag_name") or "").lstrip("vV")
     assets = {a.get("name"): a for a in data.get("assets", []) if isinstance(a, dict)}
-    exe = assets.get(EXE_ASSET)
-    if not version or not exe:
+    file = assets.get(asset)
+    if not version or not file:
         return None
     sha256 = None
-    digest = exe.get("digest") or ""
+    digest = file.get("digest") or ""
     if digest.startswith("sha256:"):
         sha256 = digest.split(":", 1)[1].lower()
-    elif EXE_ASSET + ".sha256" in assets:
+    elif asset + ".sha256" in assets:
         try:
-            with _get(assets[EXE_ASSET + ".sha256"]["browser_download_url"], timeout, "application/octet-stream") as resp:
+            with _get(assets[asset + ".sha256"]["browser_download_url"], timeout, "application/octet-stream") as resp:
                 sha256 = resp.read(200).decode("ascii", "ignore").split()[0].lower()
         except Exception:
             sha256 = None
-    return UpdateInfo(version, exe["browser_download_url"], int(exe.get("size") or 0), sha256,
+    return UpdateInfo(version, file["browser_download_url"], int(file.get("size") or 0), sha256,
                       str(data.get("body") or ""))
 
 
+def _move(source: Path, target: Path) -> None:
+    """os.replace, en insistant un peu : un antivirus peut examiner les fichiers tout juste écrits."""
+    for attempt in range(20):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.5)
+
+
 class Updater:
-    def __init__(self, exe_path: str | None = None) -> None:
+    def __init__(self, exe_path: str | None = None, bin_path: str | None = None) -> None:
+        """bin_path : dossier « bin-… » en cours d'utilisation (version installée seulement)."""
         if exe_path is None and getattr(sys, "frozen", False):
-            exe_path = sys.executable
+            exe_path, bin_path = sys.executable, bin_dir()
+        self.bin = Path(bin_path) if bin_path else None
+        self.asset = ZIP_ASSET if self.bin else EXE_ASSET
         self.exe = Path(exe_path) if exe_path else None
         if self.exe:
             stem = self.exe.stem
             self.new_exe = self.exe.with_name(f"{stem}.new.exe")
             self.old_exe = self.exe.with_name(f"{stem}.old.exe")
             self.marker = self.exe.with_name(f"{stem}.new.json")
+            self.part = self.exe.with_name(f"{stem}.new.{'zip' if self.bin else 'exe'}.part")
 
     @property
     def can_update(self) -> bool:
         return self.exe is not None and (sys.platform == "win32" or os.environ.get("TRIFICHIERS_UPDATE_TEST") == "1")
 
     def cleanup(self) -> None:
-        """Supprime l'ancien .exe laissé par la mise à jour précédente."""
+        """Supprime ce que la mise à jour précédente a laissé."""
         if not self.exe:
             return
-        for leftover in (self.old_exe, self.new_exe.with_suffix(".exe.part")):
+        for leftover in (self.old_exe, self.part):
             try:
                 leftover.unlink()
             except FileNotFoundError:
                 pass
             except OSError as exc:
                 log.info("nettoyage reporté (%s) : %s", leftover.name, exc)
+        if not self.bin:
+            return
+        keep = {self.bin.name, self._marker_data().get("folder")}
+        for folder in self.exe.parent.glob(BIN_PREFIX + "*"):
+            if folder.name in keep or not folder.is_dir():
+                continue
+            # Windows refuse de renommer un dossier dont un fichier est ouvert : on n'efface donc
+            # jamais une ancienne version encore ouverte dans une autre fenêtre.
+            trash = folder if folder.suffix == ".del" else folder.with_name(folder.name + ".del")
+            try:
+                if trash != folder:
+                    os.replace(folder, trash)
+                shutil.rmtree(trash)
+            except OSError as exc:
+                log.info("nettoyage reporté (%s) : %s", folder.name, exc)
+
+    def _marker_data(self) -> dict:
+        try:
+            data = json.loads(self.marker.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
 
     def staged_version(self) -> str | None:
         """Version déjà téléchargée et prête à être installée, s'il y en a une."""
         if not self.exe or not self.new_exe.exists():
             return None
-        try:
-            version = json.loads(self.marker.read_text(encoding="utf-8")).get("version")
-        except (OSError, ValueError):
+        data = self._marker_data()
+        version = data.get("version")
+        if self.bin and not (data.get("folder") and (self.exe.parent / data["folder"]).is_dir()):
             return None
         return version if version and is_newer(version) else None
 
     def download(self, info: UpdateInfo, progress=None) -> None:
         """Télécharge et vérifie la nouvelle version (lève une exception en cas de problème)."""
-        part = self.new_exe.with_suffix(".exe.part")
+        part = self.part
         digest = hashlib.sha256()
         received = 0
         try:
@@ -128,7 +175,7 @@ class Updater:
                     chunk = resp.read(256 * 1024)
                     if not chunk:
                         break
-                    if received == 0 and not chunk.startswith(b"MZ"):
+                    if received == 0 and not chunk.startswith(b"PK" if self.bin else b"MZ"):
                         raise ValueError("le fichier téléchargé n'est pas un programme Windows")
                     out.write(chunk)
                     digest.update(chunk)
@@ -139,14 +186,39 @@ class Updater:
                 raise ValueError(f"téléchargement incomplet ({received} / {info.size} octets)")
             if info.sha256 and digest.hexdigest() != info.sha256:
                 raise ValueError("empreinte SHA-256 incorrecte")
-            os.replace(part, self.new_exe)
-            self.marker.write_text(json.dumps({"version": info.version}), encoding="utf-8")
+            staged = {"version": info.version}
+            if self.bin:
+                staged["folder"] = self._unpack(part)
+                part.unlink()
+            else:
+                os.replace(part, self.new_exe)
+            self.marker.write_text(json.dumps(staged), encoding="utf-8")
         except BaseException:
             try:
                 part.unlink()
             except OSError:
                 pass
             raise
+
+    def _unpack(self, archive: Path) -> str:
+        """Prépare le nouveau dossier « bin-… » et le nouveau .exe. Renvoie le nom du dossier."""
+        root = self.exe.parent
+        with zipfile.ZipFile(archive) as bundle:
+            names = [n for n in bundle.namelist() if not n.endswith("/")]
+            folders = {n.split("/", 1)[0] for n in names if n != EXE_ASSET}
+            folder = folders.pop() if len(folders) == 1 else ""
+            if EXE_ASSET not in names or not folder.startswith(BIN_PREFIX) or folder in names:
+                raise ValueError("contenu de la mise à jour inattendu")
+            if folder == self.bin.name:
+                raise ValueError(f"le dossier {folder} est déjà celui de cette version")
+            tmp = root / (folder + ".del")  # effacé par cleanup() si l'on est interrompu
+            shutil.rmtree(tmp, ignore_errors=True)
+            bundle.extractall(tmp)
+        shutil.rmtree(root / folder, ignore_errors=True)
+        _move(tmp / folder, root / folder)
+        _move(tmp / EXE_ASSET, self.new_exe)
+        shutil.rmtree(tmp, ignore_errors=True)
+        return folder
 
     def apply(self) -> bool:
         """Remplace le .exe par la version téléchargée. Renvoie True si c'est fait."""
