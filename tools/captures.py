@@ -243,7 +243,7 @@ def main() -> None:
     add(1500, shot("02_photo"))
     add(100, act(app.do_keep))
     add(900, shot("03_photo_suivante"))
-    if not windows:  # le menu Windows bloque la boucle d'évènements pendant son affichage
+    if sys.platform == "linux":  # ailleurs, le menu est celui du système : il attend un clic
         add(100, app.open_move_menu)
         add(600, shot("04_menu_ranger"))
         add(100, lambda: app.move_menu.unpost())
