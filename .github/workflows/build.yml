@@ -1,9 +1,8 @@
 name: Construire Tri Fichiers
 
 on:
-  push:
+  push:  # couvre aussi les pull requests : les deux ensemble doubleraient chaque construction
     branches: ["**"]
-  pull_request:
   workflow_dispatch:
 
 permissions:
