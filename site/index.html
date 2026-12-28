@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tri Fichiers</title>
+<meta name="description" content="Trie tes photos, vidéos et documents un par un, avec les flèches du clavier. Gratuit, pour Windows, Mac et Linux.">
+<meta property="og:title" content="Tri Fichiers">
+<meta property="og:description" content="Trie tes photos, vidéos et documents un par un, avec les flèches du clavier.">
+<meta property="og:image" content="https://yugo206.github.io/tri-fichiers/images/icone.png">
+<link rel="icon" href="images/icone.png">
+<style>
+:root{color-scheme:light dark;--blue:#1f5fae;--deep:#174a89;--yellow:#ffc94a;--bg:light-dark(#fff,#111417);--soft:light-dark(#eef4fb,#1a2027);--ink:light-dark(#14202e,#eef2f6);--dim:light-dark(#4c5a69,#a9b5c1);--line:light-dark(#cfdcea,#33404d)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Segoe UI",system-ui,-apple-system,"Helvetica Neue",sans-serif;overflow-x:clip}
+.band{padding:clamp(36px,5vw,72px) max(5vw,18px)}
+.in{max-width:1160px;margin:auto}
+h1,h2,h3{line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(36px,5vw,56px);font-weight:750;letter-spacing:-.02em}
+h2{font-size:clamp(28px,3.4vw,40px);font-weight:750;letter-spacing:-.015em}
+h3{font-size:20px}
+p{margin:0;max-width:62ch}
+a{color:inherit}
+a:focus-visible,button:focus-visible,summary:focus-visible,.demo:focus-visible{outline:3px solid var(--yellow);outline-offset:3px}
+.hero{background:var(--blue);color:#fff;padding-top:20px}
+nav{display:flex;align-items:center;gap:12px 22px;flex-wrap:wrap;margin-bottom:clamp(28px,5vw,64px)}
+nav b{display:flex;align-items:center;gap:10px;font-size:18px;margin-right:auto}
+nav img{width:36px;height:36px}
+nav a{padding:10px 0}
+.first{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:clamp(28px,5vw,64px);align-items:center}
+.first p{font-size:19px;margin:18px 0 26px}
+.get{display:inline-block;background:var(--yellow);color:#1b1a12;font-weight:700;font-size:18px;text-decoration:none;padding:14px 24px;border-radius:10px}
+.get:hover{background:#ffd775}
+.first .note{font-size:15px;margin:14px 0 0}
+.demo{background:#1c1c1c;color:#ececec;border-radius:14px;padding:14px;box-shadow:0 18px 0 -6px var(--deep)}
+.demo header{display:flex;justify-content:space-between;gap:12px;font-size:15px;padding:2px 4px 10px}
+.demo header span:last-child{color:#a8a8a8;white-space:nowrap}
+.view{height:clamp(200px,27vw,320px);border-radius:8px;overflow:hidden;background:#262626;display:grid;place-items:center;text-align:center}
+.view svg{width:100%;height:100%;display:block}
+.view div{padding:20px}
+.view strong{display:block;font-size:24px;margin-bottom:6px}
+.view .go{transition:transform .22s,opacity .22s}
+.keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
+.keys button{font:700 16px/1.2 inherit;font-family:inherit;color:var(--c);background:#262626;border:1px solid #3a3a3a;border-radius:9px;min-height:58px;padding:6px 2px;cursor:pointer}
+.keys button:hover{background:#323232}
+.keys small{display:block;color:#a8a8a8;font-weight:400;font-size:15px}
+.demo footer{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:15px;color:#c4c4c4;padding:10px 4px 0;min-height:54px}
+.demo footer button{font:inherit;color:#8fb9ff;background:none;border:0;min-height:44px;cursor:pointer;white-space:nowrap}
+.demo footer button:disabled{color:#777;cursor:default}
+.head{display:grid;gap:10px;margin-bottom:32px}
+.dim{color:var(--dim)}
+.os{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.os article{background:var(--soft);border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:14px;order:1}
+.os article.mine{background:var(--blue);color:#fff;order:0}
+.os .get{text-align:center;font-size:17px;padding:13px 12px;background:var(--blue);color:#fff}
+.os .get:hover{background:var(--deep)}
+.os .mine .get{background:var(--yellow);color:#1b1a12}
+.os .also{font-size:16px}
+.os p{font-size:16px}
+.os details{margin-top:auto;border-top:1px solid color-mix(in srgb,currentColor 25%,transparent);padding-top:8px}
+summary{cursor:pointer;font-weight:650;padding:10px 0}
+ol{margin:0;padding-left:22px;font-size:16px}
+li+li{margin-top:6px}
+code{font-size:.92em;overflow-wrap:anywhere}
+.what{background:var(--soft)}
+.feats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:30px 40px;margin-top:36px}
+.feats p{color:var(--dim);margin-top:6px;font-size:16px}
+figure{margin:0}
+figure img{width:100%;height:auto;display:block;border-radius:12px;border:1px solid var(--line)}
+.ask{display:grid;grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr);gap:24px 56px}
+.ask details{border-bottom:1px solid var(--line);padding:8px 0}
+.ask details p{padding:0 0 14px;color:var(--dim)}
+.end{background:var(--blue);color:#fff;font-size:16px}
+.end .in{display:flex;flex-wrap:wrap;gap:10px 28px;justify-content:space-between}
+@media(max-width:900px){.first,.os,.ask{grid-template-columns:minmax(0,1fr)}.feats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.feats{grid-template-columns:minmax(0,1fr)}.keys button{font-size:14px}nav{gap:4px 18px}nav b{width:100%}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.view .go{transition:none}}
+</style>
+</head>
+<body>
+<div class="band hero"><div class="in">
+  <nav><b><img src="images/icone.png" alt="">Tri Fichiers</b><a href="#telecharger">Télécharger</a><a href="#fonctions">Fonctions</a><a href="#questions">Questions</a></nav>
+  <div class="first">
+    <div>
+      <h1>Trie tes fichiers un par un, avec les flèches du clavier</h1>
+      <p>Choisis un dossier. Chaque photo, vidéo ou document s'affiche en grand, et tu décides : garder, supprimer, ranger ou passer.</p>
+      <a class="get" id="main" href="#telecharger">Télécharger gratuitement</a>
+      <p class="note" id="release">Pour Windows, Mac et Linux.</p>
+    </div>
+    <section class="demo" id="demo" tabindex="0" aria-label="Démonstration du tri">
+      <header><span id="name"></span><span id="count"></span></header>
+      <div class="view" id="view"></div>
+      <div class="keys">
+        <button id="k-del" style="--c:#f5837a">Supprimer<small>←</small></button>
+        <button id="k-skip" style="--c:#d6d6d6">Passer<small>↓</small></button>
+        <button id="k-move" style="--c:#8fb9ff">Ranger<small>↑</small></button>
+        <button id="k-keep" style="--c:#67d096">Garder<small>→</small></button>
+      </div>
+      <footer><span id="said" role="status">Essaie : clique sur un bouton, ou ici puis sur les flèches.</span><button id="undo" disabled>Annuler</button></footer>
+    </section>
+  </div>
+</div></div>
+
+<div class="band" id="telecharger"><div class="in">
+  <div class="head"><h2>Télécharger</h2><p class="dim" id="hint">Choisis ton ordinateur. Ensuite, Tri Fichiers se met à jour tout seul.</p></div>
+  <div class="os">
+    <article id="windows"><h3>Windows</h3><p>Windows 10 ou 11, 64 bits.</p>
+      <a class="get" data-f="TriFichiers-Installation.exe">Installer sur ce PC</a>
+      <p class="also"><a data-f="TriFichiers.exe">Version pour clé USB</a> : un seul fichier, rien à installer, mais plus lente à ouvrir.</p>
+      <details><summary>Windows affiche un avertissement</summary><ol><li>Sur « Windows a protégé votre ordinateur », clique sur <b>Informations complémentaires</b>.</li><li>Clique sur <b>Exécuter quand même</b>.</li></ol></details></article>
+    <article id="mac"><h3>Mac</h3><p>Dans le menu Pomme, ouvre « À propos de ce Mac » pour connaître ta puce.</p>
+      <a class="get" data-f="TriFichiers-mac-arm64.dmg">Puce Apple (M1 et suivantes)</a>
+      <a class="get" data-f="TriFichiers-mac-x86_64.dmg">Processeur Intel</a>
+      <details><summary>Première ouverture sur Mac</summary><ol><li>Ouvre le fichier et glisse Tri Fichiers dans <b>Applications</b>.</li><li>Ouvre-le : macOS le bloque une première fois.</li><li>Dans <b>Réglages Système</b>, <b>Confidentialité et sécurité</b>, clique sur <b>Ouvrir quand même</b>.</li></ol></details></article>
+    <article id="linux"><h3>Linux</h3><p>Un seul fichier AppImage, 64 bits (Ubuntu 22.04 ou équivalent, et plus récent).</p>
+      <a class="get" data-f="TriFichiers-linux-x86_64.AppImage">Télécharger l'AppImage</a>
+      <details><summary>Première ouverture sur Linux</summary><ol><li>Clic droit sur le fichier, <b>Propriétés</b>, puis autorise l'exécution. Ou : <code>chmod +x TriFichiers-linux-x86_64.AppImage</code></li><li>Double-clique dessus.</li><li>Pour le retrouver dans le menu des applications, utilise le bouton prévu dans les Paramètres.</li></ol></details></article>
+  </div>
+</div></div>
+
+<div class="band what" id="fonctions"><div class="in">
+  <div class="head"><h2>Tout se fait sans quitter la fenêtre</h2></div>
+  <figure><img src="images/tri.jpg" alt="Tri Fichiers affiche une photo en grand, avec les boutons Supprimer, Passer, Ranger et Garder" width="1024" height="700" loading="lazy"></figure>
+  <div class="feats">
+    <div><h3>Rien n'est perdu</h3><p>Les fichiers supprimés vont dans la Corbeille, et tu peux annuler ton dernier choix.</p></div>
+    <div><h3>Photos, vidéos, musiques, PDF</h3><p>Tout s'affiche ou se lit directement, même les photos d'iPhone.</p></div>
+    <div><h3>Doublons et photos ratées</h3><p>Les fichiers identiques et les photos floues ou trop sombres sont signalés.</p></div>
+    <div><h3>Rangement d'une touche</h3><p>Les touches 1 à 9 envoient le fichier dans tes dossiers favoris.</p></div>
+    <div><h3>Reprise automatique</h3><p>Ferme quand tu veux : le tri reprend où tu t'étais arrêté.</p></div>
+    <div><h3>Clés USB</h3><p>Pas de Corbeille sur une clé : les fichiers sont mis de côté, et tu vides quand tu es sûr.</p></div>
+  </div>
+</div></div>
+
+<div class="band" id="questions"><div class="in ask">
+  <h2>Questions</h2>
+  <div>
+    <details open><summary>Est-ce que mes fichiers sont envoyés sur internet ?</summary><p>Non. Le tri se fait entièrement sur ton ordinateur. Le programme contacte seulement GitHub, pour chercher ses mises à jour et leurs nouveautés.</p></details>
+    <details><summary>Pourquoi mon ordinateur affiche-t-il un avertissement ?</summary><p>Le programme n'est pas signé auprès de Microsoft ou d'Apple, ce qui est payant. Son code est public : chacun peut vérifier ce qu'il fait.</p></details>
+    <details><summary>Est-ce que c'est payant ?</summary><p>Non, c'est gratuit et sans publicité.</p></details>
+    <details><summary>Comment le désinstaller ?</summary><p>Windows : dans la liste des applications installées. Mac : mets l'application à la Corbeille. Linux et clé USB : supprime le fichier.</p></details>
+  </div>
+</div></div>
+
+<div class="band end"><div class="in"><span>Tri Fichiers, gratuit et à code public</span><span><a href="https://github.com/Yugo206/tri-fichiers/releases">Toutes les versions</a> &nbsp; <a href="https://github.com/Yugo206/tri-fichiers">Code sur GitHub</a></span></div></div>
+
+<script>{
+const $ = id => document.getElementById(id), REPO = 'Yugo206/tri-fichiers';
+for (const a of document.querySelectorAll('[data-f]')) a.href = `https://github.com/${REPO}/releases/latest/download/${a.dataset.f}`;
+
+// Ordinateur du visiteur
+const ua = navigator.userAgent, phone = /Android|iPhone|iPad|Mobile/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1);
+const os = phone ? '' : /Windows/.test(ua) ? 'windows' : /Mac/.test(ua) ? 'mac' : /Linux|X11/.test(ua) ? 'linux' : '';
+if (os) {
+  $(os).classList.add('mine');
+  $('main').textContent = 'Télécharger pour ' + {windows: 'Windows', mac: 'Mac', linux: 'Linux'}[os];
+  if (os !== 'mac') $('main').href = $(os).querySelector('.get').href; // sur Mac, il faut choisir sa puce
+} else if (phone) $('hint').textContent = 'Tri Fichiers fonctionne sur ordinateur : ouvre cette page depuis le tien.';
+fetch(`https://api.github.com/repos/${REPO}/releases/latest`).then(r => r.ok ? r.json() : Promise.reject()).then(r => {
+  const day = new Date(r.published_at).toLocaleDateString('fr-FR', {day: 'numeric', month: 'long', year: 'numeric'});
+  $('release').textContent = `Version ${String(r.tag_name).replace(/^v/, '')} du ${day}, pour Windows, Mac et Linux.`;
+}).catch(() => {});
+
+// Démonstration
+const hills = (a, b, sun, near, far, blur = '') => `<svg viewBox="0 0 600 340" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient><filter id="f"><feGaussianBlur stdDeviation="${blur || 0}"/></filter></defs><g ${blur && 'filter="url(#f)"'}><path fill="url(#g)" d="M-40-40h700v420H-40z"/><circle cx="430" cy="96" r="38" fill="${sun}"/><path fill="${far}" d="M-20 250C60 150 130 130 210 200c60-70 130-110 200-20 70-60 130-40 230 40v160H-20z"/><path fill="${near}" d="M-20 290c120-70 240-50 330-10 110-50 210-40 330 0v100H-20z"/></g></svg>`;
+const page = `<svg viewBox="0 0 600 340" aria-hidden="true"><path fill="#111" opacity=".5" d="M206 34h200v300H206z"/><path fill="#fbfbf8" d="M198 26h200v300H198z"/><path fill="#1f5fae" d="M218 50h84v14h-84z"/><g fill="#c3c9d0">${[86,102,118,160,178,196,214].map((y, i) => `<path d="M218 ${y}h${i % 3 ? 160 : 120}v7H218z"/>`).join('')}</g><path fill="#14202e" d="M308 256h70v14h-70z"/></svg>`;
+const files = [
+  ['Coucher de soleil.jpg', hills('#ff8a5c', '#ffd79a', '#fff0c2', '#5b3a63', '#9a5a78')],
+  ['IMG_2043.jpg, floue', hills('#6da7d8', '#cfe6f5', '#fffbe6', '#3d7a5e', '#7fa3b8', 11)],
+  ['Facture mars.pdf', page],
+  ['Lac en été.jpg', hills('#2f7fc4', '#bfe2f6', '#fff6cf', '#2f6f56', '#6f93ac')],
+];
+const says = {del: 'mis à la Corbeille', skip: 'passé, tu le reverras plus tard', move: 'rangé dans « Papiers »', keep: 'gardé'};
+const slide = {del: '-110%,0', skip: '0,110%', move: '0,-110%', keep: '110%,0'};
+let done = [], busy = false;
+const show = () => {
+  const i = done.length, over = i >= files.length;
+  $('name').textContent = over ? 'Dossier trié' : files[i][0];
+  $('count').textContent = over ? `${files.length} sur ${files.length}` : `${i + 1} sur ${files.length}`;
+  const n = k => done.filter(d => d === k).length;
+  $('view').innerHTML = over ? `<div><strong>C'est trié</strong>${n('keep')} gardé(s), ${n('del')} supprimé(s), ${n('move')} rangé(s), ${n('skip')} passé(s)</div>` : `<div class="go" style="padding:0;width:100%;height:100%">${files[i][1]}</div>`;
+  $('undo').disabled = !i;
+};
+const act = kind => {
+  if (busy || done.length >= files.length) return;
+  busy = true;
+  $('said').textContent = `${files[done.length][0].split(',')[0]} : ${says[kind]}.`;
+  const card = $('view').firstElementChild;
+  card.style.transform = `translate(${slide[kind]})`; card.style.opacity = 0;
+  setTimeout(() => { done.push(kind); busy = false; show(); }, 220);
+};
+for (const k of Object.keys(says)) $('k-' + k).onclick = () => act(k);
+$('undo').onclick = () => { if (busy || !done.length) return; done.pop(); $('said').textContent = 'Dernier choix annulé.'; show(); };
+$('demo').onkeydown = e => {
+  const k = {ArrowLeft: 'del', ArrowDown: 'skip', ArrowUp: 'move', ArrowRight: 'keep'}[e.key];
+  if (k) { e.preventDefault(); if (!e.repeat) act(k); }
+};
+show();
+}</script>
+</body>
+</html>

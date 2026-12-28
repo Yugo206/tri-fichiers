@@ -112,7 +112,7 @@ def test_installed_or_portable(app, tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "_MEIPASS", str(app / "bin-1.4.0"), raising=False)
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
     assert installation.is_installed()
-    assert settings.data_dirs() == [tmp_path / "appdata" / "TriFichiers"]
+    assert settings.data_dirs() == [settings.user_config_dir()]
     assert updater.Updater().asset == updater.ZIP_ASSET
     # version portable, même lancée depuis le dossier temporaire où elle se décompresse
     monkeypatch.setattr(sys, "_MEIPASS", str(app / "_MEI12345"))

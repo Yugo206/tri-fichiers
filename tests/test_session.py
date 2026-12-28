@@ -78,8 +78,27 @@ def test_delete_to_trash_and_undo(tmp_path):
     assert (d / "a.txt").read_text(encoding="utf-8") == "contenu de a.txt"
     assert s.current.name == "a.txt"
     assert s.stats.deleted == 0
-    if sys.platform != "win32":
+    if sys.platform.startswith("linux"):
         assert not os.listdir(tmp_path / "xdg" / "Trash" / "info")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Corbeille du Mac")
+def test_real_mac_trash(tmp_path):
+    name = "Été à l'océan « test » 1.txt"
+    paths = [tmp_path / name, tmp_path / "autre" / name]  # deux fichiers de même nom
+    trashed = []
+    for i, path in enumerate(paths):
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f"contenu {i}", encoding="utf-8")
+        assert actions.has_recycle_bin(str(path))
+        trashed.append(actions.send_to_trash(str(path))[0])
+        assert not path.exists() and "/.Trash/" in trashed[-1]
+    assert trashed[0] != trashed[1]
+    for i, path in enumerate(paths):
+        actions.restore_from_trash(trashed[i], None, str(path))
+        assert path.read_text(encoding="utf-8") == f"contenu {i}"
+    with pytest.raises(ActionError):
+        actions.send_to_trash(str(tmp_path / "absent.txt"))
 
 
 def test_folder_trash_and_permanent(tmp_path):

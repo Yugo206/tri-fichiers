@@ -19,7 +19,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "captures").resolve()
-WORK = pathlib.Path(tempfile.mkdtemp(prefix="trifichiers_demo_"))
+if os.environ.get("CI") and sys.platform == "win32":
+    WORK = pathlib.Path("C:/Mes fichiers")  # chemin plus parlant sur les images
+    WORK.mkdir()
+else:
+    WORK = pathlib.Path(tempfile.mkdtemp(prefix="trifichiers_demo_"))
 DEMO = WORK / "Photos de famille"
 RANGEMENT = WORK / "Rangement"
 

@@ -266,3 +266,26 @@ jobs:
           python3 ../tools/note_de_version.py "$VERSION" > ../note.md
           gh release create "v$VERSION" $FILES $(printf '%s.sha256 ' $FILES) \
             --title "Tri Fichiers $VERSION" --target "$GITHUB_SHA" --notes-file ../note.md
+
+  # Le site est mis en ligne après la publication : ses liens désignent la dernière version.
+  site:
+    needs: publier
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
