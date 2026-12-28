@@ -56,6 +56,7 @@ def data_dirs() -> list[Path]:
 @dataclass
 class Settings:
     settings_version: int = SETTINGS_VERSION
+    setup_done: bool = False  # configuration de la première ouverture terminée
     # "stay" = le fichier reste à sa place ; "move" = il est déplacé dans keep_folder
     keep_action: str = "stay"
     keep_folder: str = ""
@@ -126,6 +127,8 @@ class Settings:
         known = {f.name for f in fields(cls)}
         values = {k: v for k, v in data.items() if k in known}
         values.setdefault("settings_version", 1)
+        # Réglages enregistrés avant la version 1.3 : ce n'est pas une première ouverture.
+        values.setdefault("setup_done", True)
         return cls(**values).normalize()
 
     def to_dict(self) -> dict:

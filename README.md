@@ -33,6 +33,8 @@ pour trier ses fichiers **un par un** : on voit le fichier en grand, on décide 
 - **Clé USB** (pas de Corbeille) : les fichiers supprimés sont mis de côté dans `_A_supprimer`,
   qu'on peut **vider en un clic** à la fin du tri.
 - **Mise à jour automatique** : la nouvelle version se télécharge en arrière-plan et s'installe à la fermeture.
+- **Première ouverture guidée** : thème, fichiers gardés, dossiers favoris, lecture automatique
+  (quatre étapes qu'on peut passer, et refaire depuis les Paramètres).
 - **Se gère tout seul** : réglages et progression enregistrés automatiquement, déplacements vérifiés
   (copie contrôlée avant d'effacer l'original), erreurs notées dans `TriFichiers_journal.log`
   sans faire planter le programme.
@@ -91,4 +93,5 @@ Organisation du code (`trifichiers/`) :
 | `progress.py` | mémoire des fichiers déjà triés |
 | `organize.py` | classement automatique par date ou type |
 | `updater.py` | mise à jour automatique |
+| `onboarding.py` | configuration à la première ouverture |
 | `settings.py`, `logsetup.py`, `widgets.py` | réglages, journal, composants visuels |

@@ -220,7 +220,17 @@ def main() -> None:
     def add(delay, fn):
         steps.append((delay, fn))
 
-    add(1200, shot("01_accueil"))
+    # première ouverture
+    wizard = app.wizard
+    add(1200, shot("23_premiere_ouverture_theme"))
+    add(100, wizard.next)
+    add(400, shot("24_premiere_ouverture_garder"))
+    add(100, wizard.next)
+    add(400, shot("25_premiere_ouverture_dossiers"))
+    add(100, wizard.next)
+    add(400, shot("26_premiere_ouverture_lecture"))
+    add(100, wizard.next)
+    add(600, shot("01_accueil"))
     add(100, lambda: app.open_folder(str(DEMO)))
     add(1500, shot("02_photo"))
     add(100, act(app.do_keep))

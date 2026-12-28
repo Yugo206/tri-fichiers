@@ -22,6 +22,7 @@ from .duplicates import Cancelled, DuplicateIndex, find_duplicate_groups
 from .imageedit import can_rotate_file, rotate_file
 from .logsetup import log_path, setup_logging
 from .media import MediaController
+from .onboarding import SetupWizard
 from .previews import Preview, build_preview, format_duration
 from .progress import PROGRESS_FILENAME, ProgressStore
 from .scanner import CATEGORY_LABELS, FileItem, human_size, norm, scan_folder
@@ -127,8 +128,12 @@ class TriFichiersApp:
         self._restore_geometry()
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.refresh()
-        if initial_folder:
-            root.after(100, lambda: self.open_folder(initial_folder))
+        self.wizard: SetupWizard | None = None
+        open_initial = (lambda: self.open_folder(initial_folder)) if initial_folder else None
+        if not self.settings.setup_done:
+            self.wizard = SetupWizard(self, on_done=open_initial)
+        elif open_initial:
+            root.after(100, open_initial)
         if check_updates:
             root.after(1500, self._start_update_check)
 
@@ -389,6 +394,8 @@ class TriFichiersApp:
                         command=self.on_theme_changed).grid(row=0, column=0, sticky="w", pady=2)
         ttk.Radiobutton(look, text="Clair", value="light", variable=self.var_theme,
                         command=self.on_theme_changed).grid(row=1, column=0, sticky="w", pady=2)
+        ttk.Button(look, text="Refaire la configuration de départ", command=self.start_wizard).grid(
+            row=2, column=0, sticky="w", pady=(10, 0))
 
         # ---- colonne droite
         keep = self._section(tab, 0, 1, "Bouton « Garder »")
@@ -563,10 +570,18 @@ class TriFichiersApp:
             bindings[f"<KP_{n}>"] = lambda n=n: self.move_to_favorite(n - 1)
         for sequence, handler in bindings.items():
             self.root.bind_all(sequence, lambda e, h=handler: self._on_shortcut(e, h))
-        self.root.bind_all("<Control-o>", lambda e: self.choose_folder())
+        self.root.bind_all("<Control-o>", lambda e: self.choose_folder() if self.wizard is None else None)
         self.root.bind_all("<KeyRelease>", lambda e: self._keys_down.pop(e.keysym, None))
 
+    def start_wizard(self) -> None:
+        """Refait la configuration de départ (bouton des Paramètres)."""
+        if self.wizard is None:
+            self._stop_media()
+            self.wizard = SetupWizard(self, on_done=self.refresh)
+
     def _on_shortcut(self, event, handler):
+        if self.wizard is not None:
+            return None
         if self.notebook.index("current") != 0:
             return None
         if isinstance(event.widget, (ttk.Entry, tk.Entry, ttk.Combobox)):
