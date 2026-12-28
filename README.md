@@ -53,6 +53,7 @@ grand, on décide avec les flèches du clavier.
 | ![Musique](docs/captures/06_musique.png) | ![PDF](docs/captures/07_pdf.png) |
 | ![Fin du tri](docs/captures/10_termine.png) | ![Reprise](docs/captures/13_reprise_du_tri.png) |
 | ![Paramètres](docs/captures/11_parametres.png) | ![Thème clair](docs/captures/14_theme_clair.png) |
+| ![Première ouverture](docs/captures/23_premiere_ouverture_theme.png) | ![Quoi de neuf ?](docs/captures/28_quoi_de_neuf.png) |
 
 ## Télécharger
 
