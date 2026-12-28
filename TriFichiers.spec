@@ -4,7 +4,7 @@
 #   dist/installee-essai/  seulement avec TRIFICHIERS_ESSAI=1 : fausse version 999.0.0 qui sert
 #                          à essayer la mise à jour avant de publier
 # Sous Linux : seulement le(s) dossier(s) installee, mis ensuite en AppImage (installer/linux.sh).
-# Sous macOS : « Tri Fichiers.app » dans ces mêmes dossiers (installer/mac.sh).
+# Sous macOS : dist/Tri Fichiers.app et dist/Tri Fichiers essai.app (installer/mac.sh).
 import os
 import re
 import sys
@@ -70,8 +70,8 @@ if WINDOWS:
 def mac_app(folder, version):
     why = "Pour afficher et trier les fichiers du dossier que tu as choisi."
     exe = EXE(pyz, a.scripts, exclude_binaries=True, **options)
-    files = COLLECT(exe, a.binaries, a.datas, name=os.path.join(folder, "fichiers"), upx=False)
-    BUNDLE(files, name=os.path.join(folder, "Tri Fichiers.app"), icon="assets/icon.png",
+    files = COLLECT(exe, a.binaries, a.datas, name=folder, upx=False)
+    BUNDLE(files, name="Tri Fichiers.app" if version == VERSION else "Tri Fichiers essai.app", icon="assets/icon.png",
            bundle_identifier="io.github.yugo206.trifichiers", version=version, info_plist={
                "CFBundleDisplayName": "Tri Fichiers", "CFBundleVersion": version,
                "CFBundleDevelopmentRegion": "fr", "NSHighResolutionCapable": True,

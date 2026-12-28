@@ -222,7 +222,7 @@ jobs:
 
       - name: Essai réel (démarrage et mises à jour)
         timeout-minutes: 10
-        run: python tools/essai_unix.py "dist/installee/Tri Fichiers.app" "dist/essai/TriFichiers-mac-${{ matrix.puce }}.zip"
+        run: python tools/essai_unix.py "dist/Tri Fichiers.app" "dist/essai/TriFichiers-mac-${{ matrix.puce }}.zip"
 
       - uses: actions/upload-artifact@v4
         with:

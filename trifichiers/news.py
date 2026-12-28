@@ -19,7 +19,7 @@ from tkinter import ttk
 
 from . import __version__
 from .updater import REPO_ID, _get, is_newer, parse_version
-from .widgets import FONT_FAMILY
+from .widgets import FONT_FAMILY, pt
 
 log = logging.getLogger("trifichiers")
 
@@ -86,7 +86,7 @@ class NewsTab(ttk.Frame):
         self.title = ttk.Label(self, text="Quoi de neuf ?", style="Big.TLabel")
         self.title.grid(row=0, column=0, sticky="w", pady=(0, 10))
         self.text = tk.Text(self, wrap="word", bd=0, highlightthickness=0, padx=0, pady=0, cursor="arrow",
-                            font=(FONT_FAMILY, 11), state="disabled", takefocus=False)
+                            font=(FONT_FAMILY, pt(11)), state="disabled", takefocus=False)
         self.text.grid(row=1, column=0, sticky="nsew")
         scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.text.yview)
         scrollbar.grid(row=1, column=1, sticky="ns", padx=(8, 0))
@@ -177,10 +177,10 @@ class NewsTab(ttk.Frame):
     def set_palette(self, p: dict) -> None:
         text = self.text
         text.configure(bg=p["bg"], fg=p["text"], selectbackground="#3d6fb4", selectforeground="white")
-        text.tag_configure("version", font=(FONT_FAMILY, 13, "bold"), spacing1=14, spacing3=6)
-        text.tag_configure("details", font=(FONT_FAMILY, 10), foreground=p["muted"])
-        text.tag_configure("subtitle", font=(FONT_FAMILY, 11, "bold"), spacing1=8, spacing3=4)
+        text.tag_configure("version", font=(FONT_FAMILY, pt(13), "bold"), spacing1=14, spacing3=6)
+        text.tag_configure("details", font=(FONT_FAMILY, pt(10)), foreground=p["muted"])
+        text.tag_configure("subtitle", font=(FONT_FAMILY, pt(11), "bold"), spacing1=8, spacing3=4)
         text.tag_configure("item", lmargin1=6, lmargin2=24, spacing1=3, spacing3=3)
         text.tag_configure("paragraph", spacing1=3, spacing3=3)
-        text.tag_configure("bold", font=(FONT_FAMILY, 11, "bold"))
+        text.tag_configure("bold", font=(FONT_FAMILY, pt(11), "bold"))
 

@@ -9,6 +9,12 @@ from .system import IS_MAC, IS_WINDOWS
 
 FONT_FAMILY = "Segoe UI" if IS_WINDOWS else "Helvetica Neue" if IS_MAC else "DejaVu Sans"
 
+
+def pt(size: int) -> int:
+    """Taille de texte : à nombre égal, macOS affiche les polices un quart plus petites que Windows."""
+    return round(size * 4 / 3) if IS_MAC else size
+
+
 PALETTES = {
     "dark": {
         "bg": "#1c1c1c", "surface": "#262626", "hover": "#303030", "border": "#333333",
@@ -39,8 +45,8 @@ class RoundButton(tk.Canvas):
         super().__init__(master, width=width, height=height, highlightthickness=0, bd=0, cursor="hand2")
         self.text, self.hint, self.command, self.accent = text, hint, command, accent
         self.w, self.h = width, height
-        self.font = (FONT_FAMILY, font_size, "bold")
-        self.hint_font = (FONT_FAMILY, 9)
+        self.font = (FONT_FAMILY, pt(font_size), "bold")
+        self.hint_font = (FONT_FAMILY, pt(9))
         self.palette = PALETTES["dark"]
         self.enabled = True
         self.hover = False

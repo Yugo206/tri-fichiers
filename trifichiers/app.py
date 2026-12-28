@@ -33,7 +33,7 @@ from .installation import add_to_linux_menu, appimage, mac_app_misplaced, regist
 from .news import NewsTab
 from .system import IS_MAC, IS_WINDOWS, MOD, MOD_EVENT, TRASH_NAME, clean_env
 from .updater import create_updater, fetch_latest, is_newer
-from .widgets import FONT_FAMILY, PALETTES, RoundButton, ScrollableFrame, SeekBar
+from .widgets import FONT_FAMILY, PALETTES, RoundButton, ScrollableFrame, SeekBar, pt
 
 log = logging.getLogger("trifichiers")
 
@@ -121,8 +121,6 @@ class TriFichiersApp:
         self._path_moves: list[tuple[str, str]] = []
         self._upcoming_names: list[str] = []
 
-        if IS_MAC:
-            root.tk.call("tk", "scaling", 4 / 3)  # mêmes tailles de texte que sous Windows
         root.title(APP_NAME)
         root.minsize(900, 600)
         root.report_callback_exception = self._on_tk_error
@@ -220,9 +218,9 @@ class TriFichiersApp:
 
         # --- bandeau d'information (mise à jour, reprise…)
         self.banner = tk.Frame(tab, bd=0, highlightthickness=0)
-        self.banner_label = tk.Label(self.banner, text="", anchor="w", justify="left", font=(FONT_FAMILY, 10))
+        self.banner_label = tk.Label(self.banner, text="", anchor="w", justify="left", font=(FONT_FAMILY, pt(10)))
         self.banner_label.pack(side="left", padx=(12, 8), pady=7)
-        self.banner_close = tk.Label(self.banner, text="✕", cursor="hand2", font=(FONT_FAMILY, 10))
+        self.banner_close = tk.Label(self.banner, text="✕", cursor="hand2", font=(FONT_FAMILY, pt(10)))
         self.banner_close.pack(side="right", padx=(4, 10))
         self.banner_close.bind("<Button-1>", lambda e: self._close_banner())
         self.banner_buttons = tk.Frame(self.banner, bd=0)
@@ -253,7 +251,7 @@ class TriFichiersApp:
         self.text_frame.columnconfigure(0, weight=1)
         self.text_frame.rowconfigure(0, weight=1)
         self.text = tk.Text(self.text_frame, wrap="word", relief="flat", bd=0, padx=18, pady=14,
-                            font=(FONT_FAMILY, 11), state="disabled", takefocus=False)
+                            font=(FONT_FAMILY, pt(11)), state="disabled", takefocus=False)
         self.text.grid(row=0, column=0, sticky="nsew")
         text_scroll = ttk.Scrollbar(self.text_frame, orient="vertical", command=self.text.yview)
         text_scroll.grid(row=0, column=1, sticky="ns")
@@ -530,18 +528,18 @@ class TriFichiersApp:
             style.configure("Accent.TButton")
         p = PALETTES[theme]
         style.configure("Muted.TLabel", foreground=p["muted"])
-        style.configure("Small.TLabel", foreground=p["muted"], font=(FONT_FAMILY, 9))
+        style.configure("Small.TLabel", foreground=p["muted"], font=(FONT_FAMILY, pt(9)))
         style.configure("Warning.TLabel", foreground=p["delete"])
-        style.configure("BadgeDelete.TLabel", foreground=p["delete"], font=(FONT_FAMILY, 10, "bold"))
-        style.configure("BadgeMove.TLabel", foreground=p["move"], font=(FONT_FAMILY, 10, "bold"))
-        style.configure("Link.TLabel", foreground=p["fill"], font=(FONT_FAMILY, 9, "underline"))
-        style.configure("Title.TLabel", font=(FONT_FAMILY, 14, "bold"))
-        style.configure("Heading.TLabel", font=(FONT_FAMILY, 12, "bold"))
-        style.configure("Section.TLabel", font=(FONT_FAMILY, 12, "bold"))
-        style.configure("Strong.TLabel", font=(FONT_FAMILY, 10, "bold"))
-        style.configure("Big.TLabel", font=(FONT_FAMILY, 22, "bold"))
-        style.configure("Glyph.TLabel", font=(FONT_FAMILY, 54), foreground=p["faint"])
-        style.configure("Body.TLabel", font=(FONT_FAMILY, 11), foreground=p["muted"])
+        style.configure("BadgeDelete.TLabel", foreground=p["delete"], font=(FONT_FAMILY, pt(10), "bold"))
+        style.configure("BadgeMove.TLabel", foreground=p["move"], font=(FONT_FAMILY, pt(10), "bold"))
+        style.configure("Link.TLabel", foreground=p["fill"], font=(FONT_FAMILY, pt(9), "underline"))
+        style.configure("Title.TLabel", font=(FONT_FAMILY, pt(14), "bold"))
+        style.configure("Heading.TLabel", font=(FONT_FAMILY, pt(12), "bold"))
+        style.configure("Section.TLabel", font=(FONT_FAMILY, pt(12), "bold"))
+        style.configure("Strong.TLabel", font=(FONT_FAMILY, pt(10), "bold"))
+        style.configure("Big.TLabel", font=(FONT_FAMILY, pt(22), "bold"))
+        style.configure("Glyph.TLabel", font=(FONT_FAMILY, pt(54)), foreground=p["faint"])
+        style.configure("Body.TLabel", font=(FONT_FAMILY, pt(11)), foreground=p["muted"])
         self.root.configure(bg=p["bg"])
 
     def apply_theme(self) -> None:
@@ -651,7 +649,7 @@ class TriFichiersApp:
         p = self.palette
         for label, command in buttons:
             lbl = tk.Label(self.banner_buttons, text=label, cursor="hand2", bg=p["banner"], fg=p["fill"],
-                           font=(FONT_FAMILY, 10, "bold"))
+                           font=(FONT_FAMILY, pt(10), "bold"))
             lbl.pack(side="left", padx=8)
             lbl.bind("<Button-1>", lambda e, c=command: c())
         self.banner.grid(row=1, column=0, sticky="ew", pady=(12, 0))
@@ -1150,8 +1148,8 @@ class TriFichiersApp:
         x0, y0 = (left - cx) * scale + cw / 2, (top - cy) * scale + ch / 2
         self.canvas.create_image(round(x0), round(y0), image=self._photo, anchor="nw")
         label = f"Zoom ×{self._zoom:.1f}".replace(".", ",") + "   ·   0 : taille normale"
-        self.canvas.create_text(15, 15, text=label, anchor="nw", fill="black", font=(FONT_FAMILY, 9, "bold"))
-        self.canvas.create_text(14, 14, text=label, anchor="nw", fill="white", font=(FONT_FAMILY, 9, "bold"))
+        self.canvas.create_text(15, 15, text=label, anchor="nw", fill="black", font=(FONT_FAMILY, pt(9), "bold"))
+        self.canvas.create_text(14, 14, text=label, anchor="nw", fill="white", font=(FONT_FAMILY, pt(9), "bold"))
 
     # -------------------------------------------------- zoom et rotation --
     def _fit_scale(self, img) -> float:

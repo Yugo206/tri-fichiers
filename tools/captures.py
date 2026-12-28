@@ -208,7 +208,8 @@ def main() -> None:
 
     def shot(name):
         def do():
-            root.update()
+            # sur un Mac lent, update() enchaînerait sans fin les images de la vidéo en cours
+            root.update_idletasks() if sys.platform == "darwin" else root.update()
             x, y = root.winfo_rootx(), root.winfo_rooty()
             w, h = root.winfo_width(), root.winfo_height()
             kwargs = {} if windows else {"xdisplay": os.environ.get("DISPLAY")}
