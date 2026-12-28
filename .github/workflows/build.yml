@@ -98,7 +98,14 @@ jobs:
           PREVIOUS=$(gh release list --limit 2 --json tagName --jq '.[1].tagName')
           echo "Ancienne version : $PREVIOUS"
           gh release download "$PREVIOUS" --pattern TriFichiers.exe --dir ancienne
-          python tools/essai_mise_a_jour.py fermeture ancienne/TriFichiers.exe
+          CAPTURES_MAJ=captures-maj python tools/essai_mise_a_jour.py fermeture ancienne/TriFichiers.exe
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-mise-a-jour
+          path: captures-maj/*.png
+          if-no-files-found: ignore
 
       # Une « Release » est publiée automatiquement quand le numéro de version change
       # sur la branche principale : c'est là que le programme va chercher ses mises à jour.

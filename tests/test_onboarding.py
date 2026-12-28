@@ -1,6 +1,7 @@
 """Configuration à la première ouverture."""
 
 import json
+import sys
 import tkinter as tk
 
 import pytest
@@ -18,9 +19,16 @@ def make_app(tmp_path, monkeypatch):
     opened = []
 
     def factory(**kw):
-        try:
-            root = tk.Tk()
-        except tk.TclError:
+        root = None
+        for _ in range(3):  # sous Windows, Tk échoue parfois quand on ouvre plusieurs fenêtres de suite
+            try:
+                root = tk.Tk()
+                break
+            except tk.TclError as exc:
+                error = exc
+        if root is None:
+            if sys.platform == "win32":
+                raise error
             pytest.skip("pas d'écran")
         app = TriFichiersApp(root, check_updates=False, **kw)
         root.update()
