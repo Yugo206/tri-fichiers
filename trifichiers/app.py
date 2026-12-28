@@ -29,14 +29,14 @@ from .scanner import CATEGORY_LABELS, FileItem, human_size, norm, scan_folder
 from .session import FOLDER_TRASH, KEEP_MOVE, MOVE, PERMANENT, RENAME, SKIP, TRASH, SortSession
 from .settings import (CATEGORY_KEYS, MAX_FAVORITES, ORGANIZE_MODES, SORT_ORDERS, candidate_paths,
                        load_settings, save_settings)
-from .installation import is_installed, register_running
+from .installation import add_to_linux_menu, appimage, mac_app_misplaced, register_running, uses_user_folder
 from .news import NewsTab
-from .updater import Updater, fetch_latest, is_newer
+from .system import IS_MAC, IS_WINDOWS, MOD, MOD_EVENT, TRASH_NAME, clean_env
+from .updater import create_updater, fetch_latest, is_newer
 from .widgets import FONT_FAMILY, PALETTES, RoundButton, ScrollableFrame, SeekBar
 
 log = logging.getLogger("trifichiers")
 
-IS_WINDOWS = sys.platform == "win32"
 PREFETCH_COUNT = 3
 KEY_GUARD_SECONDS = 0.12
 MEDIA_TICK_MS = 30
@@ -55,19 +55,19 @@ def resource_path(relative: str) -> str:
 def open_with_default_app(path: str) -> None:
     if IS_WINDOWS:
         os.startfile(path)  # type: ignore[attr-defined]
-    elif sys.platform == "darwin":
+    elif IS_MAC:
         subprocess.Popen(["open", path])
     else:
-        subprocess.Popen(["xdg-open", path])
+        subprocess.Popen(["xdg-open", path], env=clean_env())
 
 
 def show_in_file_manager(path: str) -> None:
     if IS_WINDOWS:
         subprocess.Popen(f'explorer /select,"{os.path.normpath(path)}"')
-    elif sys.platform == "darwin":
+    elif IS_MAC:
         subprocess.Popen(["open", "-R", path])
     else:
-        subprocess.Popen(["xdg-open", os.path.dirname(path)])
+        subprocess.Popen(["xdg-open", os.path.dirname(path)], env=clean_env())
 
 
 def plural(n: int, word: str, plural_word: str | None = None) -> str:
@@ -83,12 +83,12 @@ class TriFichiersApp:
     def __init__(self, root: tk.Tk, initial_folder: str | None = None, *, check_updates: bool = True) -> None:
         self.root = root
         setup_logging()
-        log.info("démarrage de %s %s %s (%s)", APP_NAME, __version__, "installé" if is_installed() else "portable",
+        log.info("démarrage de %s %s %s (%s)", APP_NAME, __version__, "installé" if uses_user_folder() else "portable",
                  getattr(sys, "_MEIPASS", "code source"))
         register_running()
         self.settings = load_settings()
         self.media = MediaController()
-        self.updater = Updater()
+        self.updater = create_updater()
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="apercu")
         self.session: SortSession | None = None
         self.preview_cache: dict[tuple[str, float], Future] = {}
@@ -121,6 +121,8 @@ class TriFichiersApp:
         self._path_moves: list[tuple[str, str]] = []
         self._upcoming_names: list[str] = []
 
+        if IS_MAC:
+            root.tk.call("tk", "scaling", 4 / 3)  # mêmes tailles de texte que sous Windows
         root.title(APP_NAME)
         root.minsize(900, 600)
         root.report_callback_exception = self._on_tk_error
@@ -131,6 +133,9 @@ class TriFichiersApp:
         self._bind_keys()
         self._restore_geometry()
         root.protocol("WM_DELETE_WINDOW", self.on_close)
+        if IS_MAC:
+            root.createcommand("::tk::mac::Quit", self.on_close)  # Cmd+Q
+            root.createcommand("::tk::mac::OpenDocument", self._on_mac_open)  # dossier glissé sur l'icône
         self.refresh()
         self.wizard: SetupWizard | None = None
         open_initial = (lambda: self.open_folder(initial_folder)) if initial_folder else None
@@ -141,6 +146,14 @@ class TriFichiersApp:
             root.after(100, open_initial)
         if check_updates:
             root.after(1500, self._start_update_check)
+        if mac_app_misplaced():
+            self.show_banner("applications", "Glisse Tri Fichiers dans le dossier Applications : sans cela, "
+                                             "il ne peut pas se mettre à jour.")
+
+    def _on_mac_open(self, *paths) -> None:
+        folder = next((p for p in paths if os.path.isdir(p)), None)
+        if folder and self.wizard is None:
+            self.open_folder(folder)
 
     # ------------------------------------------------------------ erreurs --
     def _on_tk_error(self, exc_type, exc, tb) -> None:
@@ -166,7 +179,7 @@ class TriFichiersApp:
         try:
             if IS_WINDOWS:
                 self.root.iconbitmap(default=resource_path(os.path.join("assets", "icon.ico")))
-            else:
+            elif not IS_MAC:  # sur Mac, l'icône vient de l'application elle-même
                 self._icon_img = tk.PhotoImage(file=resource_path(os.path.join("assets", "icon.png")))
                 self.root.iconphoto(True, self._icon_img)
         except Exception:
@@ -301,7 +314,7 @@ class TriFichiersApp:
         bottom.grid(row=3, column=0, sticky="ew", pady=(14, 0))
         bottom.columnconfigure(0, weight=1, uniform="cote")
         bottom.columnconfigure(2, weight=1, uniform="cote")
-        self.btn_undo = RoundButton(bottom, "Annuler", "Ctrl+Z", command=self.do_undo, width=118,
+        self.btn_undo = RoundButton(bottom, "Annuler", f"{MOD}+Z", command=self.do_undo, width=118,
                                     height=58, font_size=10)
         self.btn_undo.grid(row=0, column=0, sticky="w")
         actions = ttk.Frame(bottom)
@@ -432,7 +445,7 @@ class TriFichiersApp:
         self._build_favorite_rows()
 
         delete = self._section(tab, 2, 1, "Bouton « Supprimer »")
-        ttk.Label(delete, text="Les fichiers vont dans la Corbeille Windows (récupérables).",
+        ttk.Label(delete, text=f"Les fichiers vont dans {TRASH_NAME} (récupérables).",
                   style="Muted.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Checkbutton(delete, text="Demander confirmation à chaque fois", variable=self.var_confirm,
                         command=self.on_settings_changed).grid(row=1, column=0, sticky="w", pady=(8, 2))
@@ -454,6 +467,9 @@ class TriFichiersApp:
         ttk.Button(row, text="Ouvrir le journal", command=self.open_log).grid(row=0, column=1, padx=(8, 0))
         self.version_label = ttk.Label(about, text=f"Version {__version__}", style="Muted.TLabel")
         self.version_label.grid(row=2, column=0, sticky="w", pady=(8, 0))
+        if appimage():
+            ttk.Button(about, text="Ajouter au menu des applications", command=self.add_to_menu).grid(
+                row=3, column=0, sticky="w", pady=(8, 0))
 
         ttk.Label(tab, text="Les réglages sont enregistrés automatiquement.", style="Small.TLabel").grid(
             row=1, column=0, columnspan=2, sticky="w")
@@ -557,9 +573,10 @@ class TriFichiersApp:
             "<Down>": self.do_skip,
             "<Up>": self.open_move_menu,
             "<space>": self.toggle_play,
-            "<Control-z>": self.do_undo,
-            "<Control-Z>": self.do_undo,
-            "<BackSpace>": self.do_undo,
+            f"<{MOD_EVENT}-z>": self.do_undo,
+            f"<{MOD_EVENT}-Z>": self.do_undo,
+            # sur Mac, cette touche s'appelle « supprimer »
+            "<BackSpace>": self.do_delete if IS_MAC else self.do_undo,
             "<Return>": self.open_current,
             "<m>": self.toggle_mute,
             "<F2>": self.rename_current,
@@ -579,7 +596,7 @@ class TriFichiersApp:
             bindings[f"<KP_{n}>"] = lambda n=n: self.move_to_favorite(n - 1)
         for sequence, handler in bindings.items():
             self.root.bind_all(sequence, lambda e, h=handler: self._on_shortcut(e, h))
-        self.root.bind_all("<Control-o>", lambda e: self.choose_folder() if self.wizard is None else None)
+        self.root.bind_all(f"<{MOD_EVENT}-o>", lambda e: self.choose_folder() if self.wizard is None else None)
         self.root.bind_all("<KeyRelease>", lambda e: self._keys_down.pop(e.keysym, None))
 
     def start_wizard(self) -> None:
@@ -959,7 +976,7 @@ class TriFichiersApp:
             "Choisis un dossier : chaque fichier s'affiche en grand,\n"
             "et tu décides avec les flèches du clavier.\n\n"
             "←  Supprimer      ↓  Passer      ↑  Ranger      →  Garder\n\n"
-            "Ctrl+Z annule le dernier choix. Le tri reprend où tu t'es arrêté.",
+            f"{MOD}+Z annule le dernier choix. Le tri reprend où tu t'es arrêté.",
             buttons,
         )
 
@@ -1588,7 +1605,7 @@ class TriFichiersApp:
             return
         self.preview_cache.pop(old_key, None)
         self._track_path_change(action, False)
-        self.set_status(f"Renommé en « {item.name} ». (Ctrl+Z pour annuler)")
+        self.set_status(f"Renommé en « {item.name} ». ({MOD}+Z pour annuler)")
         self.current_item = None  # force le réaffichage
         self.refresh()
 
@@ -1709,14 +1726,23 @@ class TriFichiersApp:
         except Exception as exc:
             messagebox.showerror(APP_NAME, f"Impossible d'ouvrir le journal :\n{exc}", parent=self.root)
 
+    def add_to_menu(self) -> None:
+        try:
+            add_to_linux_menu(resource_path(os.path.join("assets", "icon.png")))
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"Impossible de l'ajouter au menu :\n{exc}", parent=self.root)
+        else:
+            messagebox.showinfo(APP_NAME, "Tri Fichiers est dans le menu des applications.\n\n"
+                                          "Si tu déplaces le fichier, clique à nouveau sur ce bouton.",
+                                parent=self.root)
+
     # ------------------------------------------------------ mises à jour --
     def _start_update_check(self, manual: bool = False) -> None:
         if not manual and not self.settings.auto_update:
             return
         if not self.updater.can_update:
             if manual:
-                self.version_label.configure(text=f"Version {__version__} — mise à jour possible "
-                                                  "uniquement depuis le .exe Windows.")
+                self.version_label.configure(text=f"Version {__version__} — {self.updater.blocked_reason}")
             return
         if self._update_state in ("checking", "downloading"):
             return
@@ -1761,8 +1787,10 @@ class TriFichiersApp:
         self.show_banner("update", f"La version {version} est prête. Elle s'installera toute seule à la fermeture.",
                          [("Quoi de neuf ?", self.show_news), ("Redémarrer maintenant", self.restart_for_update)])
         self.tab_news.set_ready(version)
-        if os.environ.get("TRIFICHIERS_TEST_RESTART") == "1":  # essai automatique (tools/essai_mise_a_jour.py)
-            self.root.after(500, self.restart_for_update)
+        # essais automatiques (tools/essai_*.py)
+        test = os.environ.get("TRIFICHIERS_TEST_MAJ")
+        if test:
+            self.root.after(500, self.restart_for_update if test == "redemarrer" else self.on_close)
 
     def show_news(self) -> None:
         self.notebook.select(self.tab_news)
@@ -1923,4 +1951,5 @@ def run(initial_folder: str | None = None) -> None:
     enable_dpi_awareness()
     root = tk.Tk()
     TriFichiersApp(root, initial_folder)
+    root.after(50, lambda: (root.lift(), root.focus_force()))  # devant les autres fenêtres à l'ouverture
     root.mainloop()

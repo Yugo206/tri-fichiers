@@ -1,6 +1,7 @@
 """Onglet « Quoi de neuf ? »."""
 
 import json
+import sys
 import time
 
 import pytest
@@ -38,6 +39,15 @@ def current_tab(app):
 def test_every_published_version_has_a_note():
     assert news.bundled_notes()[0].version == __version__
     assert all(n.text for n in news.bundled_notes())
+
+
+def test_github_page_adds_nothing_to_the_tab():
+    sys.path.insert(0, "tools")
+    from note_de_version import note
+
+    page = note(__version__)
+    assert "AppImage" in page and "TriFichiers-Installation.exe" in page
+    assert news.clean(page) == news.bundled_notes()[0].text
 
 
 def test_github_notes_first_then_bundled(online):

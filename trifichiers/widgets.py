@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import sys
 import tkinter as tk
 from tkinter import ttk
 
-FONT_FAMILY = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
+from .system import IS_MAC, IS_WINDOWS
+
+FONT_FAMILY = "Segoe UI" if IS_WINDOWS else "Helvetica Neue" if IS_MAC else "DejaVu Sans"
 
 PALETTES = {
     "dark": {

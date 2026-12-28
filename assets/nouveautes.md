@@ -5,7 +5,8 @@ La partie de la version en cours est publiée sur GitHub et affichée dans l'ong
 
 ## 1.4.0
 
-- **Version à installer** : elle s'ouvre bien plus vite et se range dans le menu Démarrer, avec une icône sur le Bureau si tu veux. Pas besoin de mot de passe administrateur.
+- **Tri Fichiers arrive sur Mac et sur Linux**, avec les mêmes fonctions et les mises à jour automatiques.
+- **Version à installer pour Windows** : elle s'ouvre bien plus vite et se range dans le menu Démarrer, avec une icône sur le Bureau si tu veux. Pas besoin de mot de passe administrateur.
 - **Onglet « Quoi de neuf ? »** : ce qui change à chaque mise à jour, avant et après l'installation.
 - **Programme plus léger**, donc des mises à jour plus rapides à télécharger.
 - La version portable (un seul fichier, pour les clés USB) existe toujours et continue de se mettre à jour toute seule.

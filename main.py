@@ -78,6 +78,8 @@ def self_test() -> int:
 
 
 def close_splash() -> None:
+    if "_PYI_SPLASH_IPC" not in os.environ:
+        return  # pas d'écran de chargement (macOS, Linux)
     try:  # écran de chargement du .exe (PyInstaller --splash)
         import pyi_splash  # type: ignore
 

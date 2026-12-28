@@ -109,6 +109,8 @@ def photographed_install(setup: str, camera: Camera) -> None:
     enter()
     wait("programme ouvert par l'installateur", windows, 60)
     camera.shot("3_premier_lancement", 3)
+    user32.SetForegroundWindow(windows()[0])
+    camera.shot("3b_premier_lancement_devant", 2)
     close()
     subprocess.run(["powershell", "-c", "(New-Object -ComObject Shell.Application).MinimizeAll()"], timeout=60)
     camera.shot("4_icone_bureau", 2)
@@ -171,7 +173,7 @@ def main() -> None:
         print("== Réinstallation, puis mise à jour avec « Redémarrer maintenant »")
         install(setup)
         size = len(journal())
-        subprocess.Popen([str(EXE)], env={**update, "TRIFICHIERS_TEST_RESTART": "1"})
+        subprocess.Popen([str(EXE)], env={**update, "TRIFICHIERS_TEST_MAJ": "redemarrer"})
         wait("redémarré tout seul sur la nouvelle version", lambda: NEXT in journal()[size:].rsplit(
             "démarrage de", 1)[-1], 240)
         wait("fenêtre ouverte", windows, 60)

@@ -35,6 +35,17 @@ OutputBaseFilename=TriFichiers-Installation
 [Languages]
 Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 
+[Messages]
+; Une seule page avant l'installation : autant qu'elle soit claire
+fr.WizardSelectTasks=Installer Tri Fichiers
+fr.SelectTasksDesc=C'est rapide, et il n'y a rien d'autre à régler.
+fr.SelectTasksLabel2=Tri Fichiers sera ajouté au menu Démarrer.
+fr.ButtonNext=&Installer
+fr.FinishedHeadingLabel=Tri Fichiers est installé
+fr.FinishedLabel=Tu peux l'ouvrir depuis le menu Démarrer. Il se mettra à jour tout seul.
+fr.FinishedLabelNoIcons=Tu peux l'ouvrir depuis le menu Démarrer. Il se mettra à jour tout seul.
+fr.ClickFinish=
+
 [Tasks]
 Name: "bureau"; Description: "Mettre une icône sur le Bureau"
 

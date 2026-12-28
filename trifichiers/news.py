@@ -1,9 +1,7 @@
 """Onglet « Quoi de neuf ? » : les notes de version publiées sur GitHub.
 
 Sans internet, on affiche celles fournies avec le programme (assets/nouveautes.md), dont la CI
-publie la partie correspondante avec chaque version :
-
-    python -m trifichiers.news 1.4.0     -> affiche la note de cette version
+publie la partie correspondante avec chaque version (tools/note_de_version.py).
 """
 
 from __future__ import annotations
@@ -186,10 +184,3 @@ class NewsTab(ttk.Frame):
         text.tag_configure("paragraph", spacing1=3, spacing3=3)
         text.tag_configure("bold", font=(FONT_FAMILY, 11, "bold"))
 
-
-if __name__ == "__main__":
-    wanted = next((n.text for n in bundled_notes() if n.version == sys.argv[1]), "")
-    if not wanted:
-        sys.exit(f"Pas de note pour la version {sys.argv[1]} dans assets/nouveautes.md")
-    sys.stdout.reconfigure(encoding="utf-8")
-    print(wanted)

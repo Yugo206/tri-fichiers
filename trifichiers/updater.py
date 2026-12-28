@@ -10,7 +10,8 @@ Fonctionnement (sans intervention) :
 
 La version installée (voir installation.py) suit les mêmes étapes avec un fichier .zip : son
 dossier « bin-<version> » est décompressé à côté de celui qui tourne, puis seul le petit .exe
-est échangé à la fermeture.
+est échangé à la fermeture. Sous Linux, le fichier AppImage est remplacé comme le .exe portable.
+Sous macOS, c'est toute l'application qui est échangée (MacUpdater).
 
 Le dépôt est désigné par son numéro GitHub, qui ne change pas s'il est renommé.
 """
@@ -21,6 +22,7 @@ import hashlib
 import json
 import logging
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -32,7 +34,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__
-from .installation import BIN_PREFIX, bin_dir
+from .installation import BIN_PREFIX, appimage, bin_dir, mac_app, mac_app_misplaced
+from .settings import user_config_dir
+from .system import clean_env
 
 log = logging.getLogger("trifichiers")
 
@@ -40,6 +44,9 @@ REPO_ID = 1490216863  # numéro permanent de Yugo206/tri-fichiers
 LATEST_URL = os.environ.get("TRIFICHIERS_UPDATE_URL", f"https://api.github.com/repositories/{REPO_ID}/releases/latest")
 EXE_ASSET = "TriFichiers.exe"  # version portable
 ZIP_ASSET = "TriFichiers-installe.zip"  # version installée
+LINUX_ASSET = "TriFichiers-linux-x86_64.AppImage"
+MAC_ASSETS = {"arm64": "TriFichiers-mac-arm64.zip", "x86_64": "TriFichiers-mac-x86_64.zip"}
+MAGIC = {ZIP_ASSET: b"PK", LINUX_ASSET: b"\x7fELF", **dict.fromkeys(MAC_ASSETS.values(), b"PK")}  # sinon b"MZ"
 USER_AGENT = "TriFichiers-mise-a-jour"
 
 
@@ -104,10 +111,11 @@ def _move(source: Path, target: Path) -> None:
 class Updater:
     def __init__(self, exe_path: str | None = None, bin_path: str | None = None) -> None:
         """bin_path : dossier « bin-… » en cours d'utilisation (version installée seulement)."""
+        image = appimage() if exe_path is None else None
         if exe_path is None and getattr(sys, "frozen", False):
-            exe_path, bin_path = sys.executable, bin_dir()
+            exe_path, bin_path = image or sys.executable, bin_dir()
         self.bin = Path(bin_path) if bin_path else None
-        self.asset = ZIP_ASSET if self.bin else EXE_ASSET
+        self.asset = LINUX_ASSET if image else ZIP_ASSET if self.bin else EXE_ASSET
         self.exe = Path(exe_path) if exe_path else None
         if self.exe:
             stem = self.exe.stem
@@ -118,7 +126,18 @@ class Updater:
 
     @property
     def can_update(self) -> bool:
-        return self.exe is not None and (sys.platform == "win32" or os.environ.get("TRIFICHIERS_UPDATE_TEST") == "1")
+        if self.exe is None:
+            return False
+        if self.asset == LINUX_ASSET:
+            return os.access(self.exe.parent, os.W_OK)
+        return sys.platform == "win32" or os.environ.get("TRIFICHIERS_UPDATE_TEST") == "1"
+
+    @property
+    def blocked_reason(self) -> str:
+        """Pourquoi can_update est faux, en clair."""
+        if self.exe is not None:
+            return f"mise à jour impossible : le dossier « {self.exe.parent} » est protégé."
+        return "mise à jour possible uniquement depuis le programme téléchargé."
 
     def cleanup(self) -> None:
         """Supprime ce que la mise à jour précédente a laissé."""
@@ -175,8 +194,8 @@ class Updater:
                     chunk = resp.read(256 * 1024)
                     if not chunk:
                         break
-                    if received == 0 and not chunk.startswith(b"PK" if self.bin else b"MZ"):
-                        raise ValueError("le fichier téléchargé n'est pas un programme Windows")
+                    if received == 0 and not chunk.startswith(MAGIC.get(self.asset, b"MZ")):
+                        raise ValueError("le fichier téléchargé n'est pas le programme attendu")
                     out.write(chunk)
                     digest.update(chunk)
                     received += len(chunk)
@@ -186,12 +205,7 @@ class Updater:
                 raise ValueError(f"téléchargement incomplet ({received} / {info.size} octets)")
             if info.sha256 and digest.hexdigest() != info.sha256:
                 raise ValueError("empreinte SHA-256 incorrecte")
-            staged = {"version": info.version}
-            if self.bin:
-                staged["folder"] = self._unpack(part)
-                part.unlink()
-            else:
-                os.replace(part, self.new_exe)
+            staged = {"version": info.version, **self._stage(part)}
             self.marker.write_text(json.dumps(staged), encoding="utf-8")
         except BaseException:
             try:
@@ -199,6 +213,17 @@ class Updater:
             except OSError:
                 pass
             raise
+
+    def _stage(self, part: Path) -> dict:
+        """Prépare le fichier vérifié ; renvoie ce qu'il faut retenir pour l'installer."""
+        if self.bin:
+            folder = self._unpack(part)
+            part.unlink()
+            return {"folder": folder}
+        if self.asset == LINUX_ASSET:
+            part.chmod(0o755)
+        os.replace(part, self.new_exe)
+        return {}
 
     def _unpack(self, archive: Path) -> str:
         """Prépare le nouveau dossier « bin-… » et le nouveau .exe. Renvoie le nom du dossier."""
@@ -250,6 +275,89 @@ class Updater:
     def restart(self, args: list[str] | None = None) -> None:
         # Sans cette variable, le nouveau .exe croit être une partie de l'ancien et réutilise
         # son dossier temporaire, qui est effacé à la fermeture (particularité de PyInstaller).
-        env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
-        env.pop("TRIFICHIERS_TEST_RESTART", None)
+        env = {**clean_env(), "PYINSTALLER_RESET_ENVIRONMENT": "1"}
+        env.pop("TRIFICHIERS_TEST_MAJ", None)
         subprocess.Popen([str(self.exe), *(args or [])], close_fds=True, env=env)
+
+
+class MacUpdater(Updater):
+    """macOS : l'application est un dossier « .app ». La nouvelle est préparée dans le dossier de
+    réglages de l'utilisateur, puis les deux dossiers sont échangés à la fermeture."""
+
+    def __init__(self, app: Path, stage: Path | None = None) -> None:
+        self.exe = self.app = Path(app)
+        self.bin = None
+        self.asset = MAC_ASSETS.get(platform.machine(), MAC_ASSETS["arm64"])
+        self.stage = stage or user_config_dir() / "mise-a-jour"
+        self.fresh = self.stage / "nouvelle"
+        self.old_app = self.stage / "ancienne.app"
+        self.marker = self.stage / "prete.json"
+        self.part = self.stage / "telechargement.zip.part"
+
+    @property
+    def can_update(self) -> bool:
+        return not mac_app_misplaced() and os.access(self.app.parent, os.W_OK)
+
+    @property
+    def blocked_reason(self) -> str:
+        if mac_app_misplaced():
+            return "glisse d'abord Tri Fichiers dans le dossier Applications."
+        return super().blocked_reason
+
+    def cleanup(self) -> None:
+        shutil.rmtree(self.old_app, ignore_errors=True)
+        self.part.unlink(missing_ok=True)
+        if not self.staged_version():
+            shutil.rmtree(self.fresh, ignore_errors=True)
+
+    def _new_app(self) -> Path | None:
+        name = self._marker_data().get("app")
+        return self.fresh / name if name and (self.fresh / name).is_dir() else None
+
+    def staged_version(self) -> str | None:
+        version = self._marker_data().get("version")
+        return version if version and self._new_app() and is_newer(version) else None
+
+    def download(self, info: UpdateInfo, progress=None) -> None:
+        self.stage.mkdir(parents=True, exist_ok=True)
+        super().download(info, progress)
+
+    def _stage(self, part: Path) -> dict:
+        shutil.rmtree(self.fresh, ignore_errors=True)
+        # ditto conserve les liens et les droits, contrairement au module zipfile
+        subprocess.run(["/usr/bin/ditto", "-x", "-k", str(part), str(self.fresh)], check=True, capture_output=True)
+        part.unlink()
+        apps = list(self.fresh.glob("*.app"))
+        if len(apps) != 1:
+            raise ValueError("contenu de la mise à jour inattendu")
+        if subprocess.run(["/usr/bin/codesign", "--verify", "--deep", str(apps[0])], capture_output=True).returncode:
+            raise ValueError("application téléchargée abîmée")
+        return {"app": apps[0].name}
+
+    def apply(self) -> bool:
+        new_app = self._new_app()
+        if not self.staged_version() or new_app is None:
+            return False
+        shutil.rmtree(self.old_app, ignore_errors=True)
+        try:
+            os.rename(self.app, self.old_app)
+        except OSError as exc:
+            log.warning("mise à jour impossible (déplacement) : %s", exc)
+            return False
+        try:
+            os.rename(new_app, self.app)
+        except OSError as exc:
+            log.warning("mise à jour impossible, retour à l'ancienne version : %s", exc)
+            os.rename(self.old_app, self.app)
+            return False
+        self.marker.unlink(missing_ok=True)
+        log.info("mise à jour installée")
+        return True
+
+    def restart(self, args: list[str] | None = None) -> None:
+        subprocess.Popen(["/usr/bin/open", "-n", str(self.app), *(["--args", *args] if args else [])])
+
+
+def create_updater() -> Updater:
+    app = mac_app()
+    return MacUpdater(app) if app else Updater()

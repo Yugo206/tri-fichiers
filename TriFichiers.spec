@@ -3,8 +3,11 @@
 #   dist/installee/        version installée (déjà décompressée), reprise par l'installateur
 #   dist/installee-essai/  seulement avec TRIFICHIERS_ESSAI=1 : fausse version 999.0.0 qui sert
 #                          à essayer la mise à jour avant de publier
+# Sous Linux : seulement le(s) dossier(s) installee, mis ensuite en AppImage (installer/linux.sh).
+# Sous macOS : « Tri Fichiers.app » dans ces mêmes dossiers (installer/mac.sh).
 import os
 import re
+import sys
 
 import ffpyplayer
 from PyInstaller.utils.hooks import collect_all, collect_data_files
@@ -55,15 +58,37 @@ for entry in filter(duplicate, a.binaries):
 a.binaries = [entry for entry in a.binaries if not duplicate(entry)]
 
 pyz = PYZ(a.pure)
-splash = Splash("assets/splash.png", binaries=a.binaries, datas=a.datas, text_pos=None, minify_script=True)
-options = dict(name="TriFichiers", icon="assets/icon.ico", console=False, upx=False)
+WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
+options = dict(name="TriFichiers", icon="assets/icon.ico" if WINDOWS else "assets/icon.png", console=False, upx=False)
+splash = []  # écran de chargement : utile seulement sous Windows (impossible sous macOS)
+if WINDOWS:
+    image = Splash("assets/splash.png", binaries=a.binaries, datas=a.datas, text_pos=None, minify_script=True)
+    splash = [image]
+    EXE(pyz, a.scripts, a.binaries, a.datas, image, image.binaries, **options)
 
-EXE(pyz, a.scripts, a.binaries, a.datas, splash, splash.binaries, **options)
+
+def mac_app(folder, version):
+    why = "Pour afficher et trier les fichiers du dossier que tu as choisi."
+    exe = EXE(pyz, a.scripts, exclude_binaries=True, **options)
+    files = COLLECT(exe, a.binaries, a.datas, name=os.path.join(folder, "fichiers"), upx=False)
+    BUNDLE(files, name=os.path.join(folder, "Tri Fichiers.app"), icon="assets/icon.png",
+           bundle_identifier="io.github.yugo206.trifichiers", version=version, info_plist={
+               "CFBundleDisplayName": "Tri Fichiers", "CFBundleVersion": version,
+               "CFBundleDevelopmentRegion": "fr", "NSHighResolutionCapable": True,
+               "NSDesktopFolderUsageDescription": why, "NSDocumentsFolderUsageDescription": why,
+               "NSDownloadsFolderUsageDescription": why, "NSRemovableVolumesUsageDescription": why,
+               "NSNetworkVolumesUsageDescription": why,
+               # dossier glissé sur l'icône
+               "CFBundleDocumentTypes": [{"CFBundleTypeName": "Dossier", "CFBundleTypeRole": "Viewer",
+                                          "LSHandlerRank": "None", "LSItemContentTypes": ["public.folder"]}],
+           })
 
 
 def installed(folder, version):
-    exe = EXE(pyz, a.scripts, splash, exclude_binaries=True, contents_directory=f"bin-{version}", **options)
-    COLLECT(exe, a.binaries, a.datas, splash.binaries, name=folder, upx=False)
+    if MAC:
+        return mac_app(folder, version)
+    exe = EXE(pyz, a.scripts, *splash, exclude_binaries=True, contents_directory=f"bin-{version}", **options)
+    COLLECT(exe, a.binaries, a.datas, *(s.binaries for s in splash), name=folder, upx=False)
 
 
 installed("installee", VERSION)

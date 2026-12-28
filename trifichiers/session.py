@@ -15,6 +15,7 @@ from .organize import destination_folder
 from .progress import ProgressStore
 from .scanner import FileItem, norm
 from .settings import Settings
+from .system import IS_MAC, TRASH_NAME
 
 log = logging.getLogger("trifichiers")
 
@@ -213,7 +214,7 @@ class SortSession:
                 self.history.pop()
                 raise ActionError(
                     f"« {name} » est dans la Corbeille, mais je ne l'y retrouve pas automatiquement. "
-                    "Ouvre la Corbeille Windows et choisis « Restaurer »."
+                    f"Ouvre {TRASH_NAME} et choisis « {'Remettre' if IS_MAC else 'Restaurer'} »."
                 )
             item.path = actions.restore_from_trash(action.current_path, action.info_path, action.original_path)
         elif action.kind in (KEEP_MOVE, MOVE, FOLDER_TRASH):
@@ -276,7 +277,7 @@ class SortSession:
 
     # --- renommer -----------------------------------------------------------
     def rename_current(self, new_name: str) -> Action:
-        """Renomme le fichier affiché (annulable avec Ctrl+Z)."""
+        """Renomme le fichier affiché (annulable avec Ctrl+Z ou Cmd+Z)."""
         item = self._require_current()
         original = item.path
         new_path = actions.rename_file(original, new_name)
