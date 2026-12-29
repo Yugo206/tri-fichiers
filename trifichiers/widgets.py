@@ -164,6 +164,7 @@ class ScrollableFrame(ttk.Frame):
     def __init__(self, master, max_width: int = 10_000, **kw) -> None:
         super().__init__(master, **kw)
         self.max_width = max_width
+        self._pending: str | None = None
         self.canvas = tk.Canvas(self, highlightthickness=0, bd=0)
         self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
         self.inner = ttk.Frame(self.canvas, padding=(4, 4, 18, 12))
@@ -186,11 +187,19 @@ class ScrollableFrame(ttk.Frame):
         self.canvas.configure(bg=color)
 
     def _update_region(self, _event=None) -> None:
-        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
-        self._show_scrollbar()
+        """Tout de suite, puis une fois la page posée : sur Mac, les tailles changent encore un instant."""
+        self._fit_height()
+        if self._pending is None:
+            self._pending = self.after(60, self._settled)
 
-    def _show_scrollbar(self) -> None:
-        if self.inner.winfo_height() > self.canvas.winfo_height():
+    def _settled(self) -> None:
+        self._pending = None
+        self._fit_height()
+
+    def _fit_height(self) -> None:
+        height = self.inner.winfo_reqheight()
+        self.canvas.configure(scrollregion=(0, 0, self.inner.winfo_reqwidth(), height))
+        if height > self.canvas.winfo_height():
             self.scrollbar.grid()
         else:
             self.scrollbar.grid_remove()
@@ -198,7 +207,7 @@ class ScrollableFrame(ttk.Frame):
     def _fit_width(self, event) -> None:
         if event.width > 100:  # pas encore affiché
             self.canvas.itemconfigure(self._window, width=min(event.width, self.max_width))
-        self._show_scrollbar()
+        self._update_region()
 
     def to_top(self) -> None:
         self.canvas.yview_moveto(0)

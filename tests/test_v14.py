@@ -142,6 +142,20 @@ def test_settings_rows(make_app):
     assert app.settings.include_hidden is not before
 
 
+def test_scrollbar_only_when_needed(make_app):
+    app = make_app()
+    for size in ("900x600", "1024x697", "1280x820"):
+        app.root.geometry(size)
+        for index, tab in ((1, app.tab_settings), (2, app.tab_news)):
+            app.notebook.select(index)
+            for key in list(tab.items):
+                tab.select(key)
+                pump(app, lambda: False, 0.15)
+                scroll = tab.scroll
+                needed = scroll.inner.winfo_reqheight() > scroll.canvas.winfo_height()
+                assert bool(scroll.scrollbar.winfo_manager()) is needed, (size, key)
+
+
 def walk(widget):
     yield widget
     for child in widget.winfo_children():
