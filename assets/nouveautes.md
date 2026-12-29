@@ -12,6 +12,7 @@ Groupes : « Nouveau », « Amélioré », « Corrigé ». Lignes : « **Titre**
 - **Version à installer pour Windows** : elle s'ouvre en moins d'une seconde, sans mot de passe administrateur. La version pour clé USB existe toujours.
 - **Onglet « Quoi de neuf ? »** : ce qui change à chaque mise à jour.
 - **GIF animés** : ils bougent pendant le tri. Espace les met en pause.
+- **Thème « Comme l'ordinateur »** : clair ou sombre selon ta machine, et il change en même temps qu'elle. À choisir dans les Paramètres.
 
 ### Amélioré
 

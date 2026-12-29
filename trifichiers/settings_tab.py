@@ -161,6 +161,8 @@ class SettingsTab(SidePages):
     def _build_look(self, page) -> None:
         app = self.app
         card = Card(page, "Thème")
+        card.choice("Comme l'ordinateur", "Clair ou sombre selon ta machine, et change en même temps qu'elle.",
+                    app.var_theme, "system", app.on_theme_changed)
         card.choice("Sombre", "Les photos ressortent mieux.", app.var_theme, "dark", app.on_theme_changed)
         card.choice("Clair", "Plus lisible dans une pièce très éclairée.", app.var_theme, "light", app.on_theme_changed)
         card = Card(page, "Vidéos et musiques")

@@ -34,6 +34,10 @@ jobs:
       - name: Tests (dont la vraie Corbeille Windows)
         run: python -m pytest -v
 
+      - name: Thème de l'ordinateur suivi en direct
+        timeout-minutes: 3
+        run: python tools/essai_theme.py
+
       - name: Fermetures répétées (vidéo, musique, onglets)
         timeout-minutes: 5
         run: python tools/essai_fermeture.py 24
@@ -157,7 +161,7 @@ jobs:
       - name: Installer les dépendances
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q xvfb fuse3 fonts-dejavu-core desktop-file-utils
+          sudo apt-get install -y -q xvfb fuse3 fonts-dejavu-core desktop-file-utils libglib2.0-bin gsettings-desktop-schemas
           pip install -r requirements.txt pyinstaller pytest
 
       - name: Tests
@@ -169,6 +173,10 @@ jobs:
         run: |
           pyinstaller --noconfirm --clean TriFichiers.spec
           installer/linux.sh
+
+      - name: Thème de l'ordinateur suivi en direct
+        timeout-minutes: 3
+        run: xvfb-run -a python tools/essai_theme.py
 
       - name: Fermetures répétées (vidéo, musique, onglets)
         timeout-minutes: 5
@@ -206,6 +214,10 @@ jobs:
 
       - name: Tests (dont la vraie Corbeille du Mac)
         run: python -m pytest -v
+
+      - name: Thème de l'ordinateur suivi en direct
+        timeout-minutes: 3
+        run: python tools/essai_theme.py
 
       - name: Fermetures répétées (vidéo, musique, onglets)
         timeout-minutes: 5

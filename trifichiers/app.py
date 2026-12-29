@@ -18,6 +18,7 @@ from PIL import Image, ImageTk
 
 from . import APP_NAME, __version__
 from .actions import TRASH_FOLDER_NAME, ActionError, check_file_name
+from .appearance import ThemeWatcher
 from .duplicates import Cancelled, DuplicateIndex, find_duplicate_groups
 from .imageedit import can_rotate_file, rotate_file
 from .logsetup import log_path, setup_logging
@@ -91,7 +92,9 @@ class TriFichiersApp:
         self.preview_cache: dict[tuple[str, float], Future] = {}
         self.current_preview: Preview | None = None
         self.current_item: FileItem | None = None
-        self.palette = PALETTES[self.settings.theme]
+        self.theme_watcher = ThemeWatcher(root, self._on_system_theme)
+        self.theme = self._choose_theme()  # « dark » ou « light »
+        self.palette = PALETTES[self.theme]
         self._photo = None
         self._fitted_size = None
         self._display_token = 0
@@ -360,7 +363,7 @@ class TriFichiersApp:
 
     # -------------------------------------------------------------- thème --
     def _apply_ttk_theme(self) -> None:
-        theme = self.settings.theme
+        theme = self.theme
         style = ttk.Style(self.root)
         try:
             import sv_ttk
@@ -396,9 +399,23 @@ class TriFichiersApp:
             if widget.winfo_class() == "TLabel" and str(widget.cget("foreground")):
                 widget.configure(foreground="")
 
+    def _choose_theme(self) -> str:
+        if self.settings.theme == "system":
+            return self.theme_watcher.start()
+        self.theme_watcher.stop()
+        return self.settings.theme
+
+    def _on_system_theme(self, theme: str) -> None:
+        """L'ordinateur vient de changer de thème : on suit, sans toucher au fichier affiché ni à la lecture."""
+        log.info("thème de l'ordinateur : %s", theme)
+        self.theme = theme
+        self.apply_theme()
+        if getattr(self, "rename_window", None) is not None and self.rename_window.winfo_exists():
+            self.rename_window.configure(bg=self.palette["bg"])
+
     def apply_theme(self) -> None:
         self._apply_ttk_theme()
-        p = self.palette = PALETTES[self.settings.theme]
+        p = self.palette = PALETTES[self.theme]
         self.canvas.configure(bg=p["bg"])
         self.text.configure(bg=p["text_bg"], fg=p["text"], insertbackground=p["text"],
                             selectbackground="#3d6fb4", selectforeground="white")
@@ -1741,6 +1758,7 @@ class TriFichiersApp:
 
     def on_theme_changed(self) -> None:
         self.on_settings_changed()
+        self.theme = self._choose_theme()
         self.apply_theme()
         self._fitted_size = None
         self.refresh()
@@ -1794,6 +1812,7 @@ class TriFichiersApp:
     def on_close(self, restart: bool = False) -> None:
         if self._dup_cancel is not None:
             self._dup_cancel.set()
+        self.theme_watcher.stop()
         self._commit_rotation()
         self._stop_media()
         if self.session is not None:

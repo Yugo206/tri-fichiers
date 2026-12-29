@@ -85,7 +85,7 @@ class Settings:
     muted: bool = False
     volume: float = 0.8
     auto_update: bool = True
-    theme: str = "dark"
+    theme: str = "dark"  # « dark », « light », ou « system » : celui de l'ordinateur
     last_folder: str = ""
     window_geometry: str = ""
 
@@ -114,7 +114,7 @@ class Settings:
             self.organize_by = defaults.organize_by
         if self.no_trash_action not in ("folder", "permanent"):
             self.no_trash_action = defaults.no_trash_action
-        if self.theme not in ("dark", "light"):
+        if self.theme not in ("dark", "light", "system"):
             self.theme = defaults.theme
         self.volume = min(1.0, max(0.0, float(self.volume)))
         self.categories = [c for c in self.categories if c in CATEGORY_KEYS]
