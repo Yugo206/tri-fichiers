@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__
+from .connexion import urlopen
 from .installation import BIN_PREFIX, appimage, bin_dir, mac_app, mac_app_misplaced
 from .settings import user_config_dir
 from .system import clean_env
@@ -70,7 +71,7 @@ class UpdateInfo:
 
 def _get(url: str, timeout: float = 15.0, accept: str = "application/vnd.github+json"):
     request = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": USER_AGENT})
-    return urllib.request.urlopen(request, timeout=timeout)
+    return urlopen(request, timeout)
 
 
 def fetch_latest(url: str = LATEST_URL, timeout: float = 15.0, asset: str = EXE_ASSET) -> UpdateInfo | None:

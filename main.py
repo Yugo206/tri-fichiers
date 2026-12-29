@@ -5,6 +5,7 @@ Usage :
     TriFichiers.exe "C:\\Photos"     -> ouvre directement ce dossier
                                        (on peut aussi glisser un dossier sur l'icône du .exe)
     TriFichiers.exe --self-test     -> vérifie que tout est bien embarqué (utilisé par la CI)
+    TriFichiers.exe --test-connexion -> vérifie qu'une connexion sécurisée à GitHub s'établit (idem)
 """
 
 import os
@@ -100,6 +101,14 @@ def main() -> None:
             traceback.print_exc()
             code = 1
         sys.exit(code)
+    if "--test-connexion" in args:
+        from trifichiers.connexion import check
+        from trifichiers.updater import LATEST_URL
+
+        problem = check(LATEST_URL)
+        if problem and sys.stderr:
+            print(problem, file=sys.stderr)
+        sys.exit(1 if problem else 0)
     folder = next((a for a in args if os.path.isdir(a)), None)
     from trifichiers.app import run
 

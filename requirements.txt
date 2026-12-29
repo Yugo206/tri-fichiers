@@ -4,3 +4,4 @@ pypdfium2>=4.0
 mutagen>=1.47
 sv-ttk>=2.6
 ffpyplayer>=4.5
+certifi

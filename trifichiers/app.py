@@ -115,6 +115,8 @@ class TriFichiersApp:
         self._view_center: tuple[float, float] | None = None
         self._drag_from: tuple[int, int, float, float] | None = None
         self._rotated_cache: tuple | None = None
+        self._anim_image = None  # image en cours d'un GIF animé
+        self._anim_paused = False
         # doublons
         self.duplicates = DuplicateIndex()
         self._dup_cancel: threading.Event | None = None
@@ -195,6 +197,11 @@ class TriFichiersApp:
         self.notebook.add(self.tab_settings, text="   Paramètres   ")
         self.notebook.add(self.tab_news, text="   Quoi de neuf ?   ")
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+        # Un clic sur un onglet lui donnerait le clavier : ← et → changeraient d'onglet au lieu de trier.
+        self.notebook.configure(takefocus=False)
+        self.notebook.bind("<FocusIn>", lambda e: self.root.focus_set())
+        for key in ("<Left>", "<Right>"):
+            self.root.unbind_class("TNotebook", key)
         self._build_sort_tab()
         self._build_settings_tab(self.tab_settings.inner)
 
@@ -888,7 +895,8 @@ class TriFichiersApp:
                 row=row, column=1, sticky="nw", pady=3)
         self._set_badges(item)
         if item.category == "image":
-            self.hint_label.configure(text="Molette ou + / − : zoom   ·   R : pivoter\nF2 : renommer")
+            pause = "   ·   Espace : pause" if self.current_preview and self.current_preview.animated else ""
+            self.hint_label.configure(text=f"Molette ou + / − : zoom   ·   R : pivoter\nF2 : renommer{pause}")
         else:
             self.hint_label.configure(text="F2 : renommer")
 
@@ -1023,6 +1031,7 @@ class TriFichiersApp:
             self._rotation = 0
         self._zoom = 1.0
         self._view_center = None
+        self._anim_image, self._anim_paused = None, False
         self.current_item = item
         self.current_preview = None
         self._display_token += 1
@@ -1087,6 +1096,8 @@ class TriFichiersApp:
             self._fitted_size = None
             self._show_only(self.canvas)
             self._draw_image()
+            if preview.animation is not None:
+                self._animate(preview.animation, self._display_token)
         elif preview.kind == "text":
             self.text.configure(state="normal")
             self.text.delete("1.0", "end")
@@ -1097,6 +1108,28 @@ class TriFichiersApp:
         else:
             self._show_message(CATEGORY_GLYPHS.get(item.category, "◆"), "", preview.message,
                                [("Ouvrir le fichier", self.open_current, False)])
+
+    # --- GIF et autres images animées ---
+    def _animate(self, animation, token: int, index: int = 0, due: float = 0.0, future: Future | None = None) -> None:
+        """Affiche les images l'une après l'autre ; la suivante est préparée en arrière-plan."""
+        if token != self._display_token:
+            return
+        if future is None:
+            future = self.executor.submit(animation.frame, index)
+        wait = due - time.monotonic()
+        hidden = self.notebook.index("current") != 0
+        if self._anim_paused or hidden or wait > 0 or not future.done():
+            delay = 100 if self._anim_paused or hidden else max(5, int(wait * 1000))
+            self.root.after(delay, lambda: self._animate(animation, token, index, due, future))
+            return
+        try:
+            self._anim_image, duration = future.result()
+        except Exception as exc:  # fichier abîmé : on garde la dernière image lisible
+            log.info("animation interrompue : %s", exc)
+            return
+        self._draw_image(force=True)
+        due = max(due + duration / 1000, time.monotonic())
+        self._animate(animation, token, (index + 1) % animation.count, due)
 
     def _on_canvas_resize(self, _event=None) -> None:
         if self._resize_job:
@@ -1118,14 +1151,15 @@ class TriFichiersApp:
         preview = self.current_preview
         if preview is None or preview.kind != "image" or preview.image is None:
             return None
+        image = self._anim_image or preview.image
         if self._rotation % 360 == 0:
-            return preview.image
-        key = (id(preview.image), self._rotation)
-        if self._rotated_cache is None or self._rotated_cache[0] != key:
+            return image
+        cache = self._rotated_cache
+        if cache is None or cache[0] is not image or cache[1] != self._rotation:
             transpose = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180,
                          270: Image.Transpose.ROTATE_90}[self._rotation % 360]
-            self._rotated_cache = (key, preview.image.transpose(transpose))
-        return self._rotated_cache[1]
+            self._rotated_cache = (image, self._rotation, image.transpose(transpose))
+        return self._rotated_cache[2]
 
     def _draw_image(self, force: bool = False) -> None:
         img = self._display_image()
@@ -1229,7 +1263,7 @@ class TriFichiersApp:
         self._rotation = (self._rotation + 90) % 360
         self._zoom, self._view_center = 1.0, None
         self._draw_image(force=True)
-        if not can_rotate_file(item.path):
+        if not self._can_save_rotation(item):
             self.set_status("Rotation affichée seulement : ce format de photo ne peut pas être modifié ici.")
         elif self._rotation:
             self.set_status("Photo pivotée. Elle sera enregistrée ainsi quand tu passeras à la suite "
@@ -1237,10 +1271,14 @@ class TriFichiersApp:
         else:
             self.set_status("Photo remise dans son sens d'origine.")
 
+    def _can_save_rotation(self, item: FileItem) -> bool:
+        animated = self.current_preview is not None and self.current_preview.animated
+        return can_rotate_file(item.path) and not animated  # l'animation serait perdue
+
     def _commit_rotation(self) -> bool:
         """Enregistre dans le fichier la rotation demandée avec R. Renvoie False en cas d'échec."""
         item, rotation = self.current_item, self._rotation % 360
-        if item is None or rotation == 0 or not can_rotate_file(item.path):
+        if item is None or rotation == 0 or not self._can_save_rotation(item):
             self._rotation = 0
             return True
         try:
@@ -1327,6 +1365,8 @@ class TriFichiersApp:
         if self.media.is_open:
             self.media.toggle_pause()
             self._update_media_controls()
+        elif self._anim_image is not None:
+            self._anim_paused = not self._anim_paused
 
     def toggle_mute(self) -> None:
         self.settings.muted = not self.settings.muted
@@ -1796,6 +1836,7 @@ class TriFichiersApp:
         self.notebook.select(self.tab_news)
 
     def _on_tab_changed(self, _event=None) -> None:
+        self.root.focus_set()  # les touches ne restent pas dans un champ de l'onglet quitté
         if self.notebook.select() == str(self.tab_news):
             self.tab_news.load()
 

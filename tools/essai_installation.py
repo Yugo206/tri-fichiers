@@ -134,6 +134,7 @@ def main() -> None:
         install(setup)
         check("raccourcis du menu Démarrer et du Bureau", all(s.exists() for s in SHORTCUTS))
         check("version connue de Windows", registered_version() == __version__)
+        check("connexion sécurisée à GitHub", subprocess.run([str(EXE), "--test-connexion"], timeout=120).returncode == 0)
         check("auto-test réussi", subprocess.run([str(EXE), "--self-test"], timeout=180).returncode == 0)
 
         print("== Temps de démarrage")

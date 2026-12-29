@@ -82,6 +82,10 @@ def main() -> None:
     try:
         print("== Auto-test et démarrage")
         place(source, program)
+        # comme sur l'ordinateur de quelqu'un : aucun certificat là où OpenSSL les cherche
+        bare = {**env, "SSL_CERT_FILE": "/inexistant", "SSL_CERT_DIR": "/inexistant"}
+        check("connexion sécurisée à GitHub", subprocess.run([*command, "--test-connexion"], env=bare,
+                                                             timeout=120).returncode == 0)
         check("auto-test réussi", subprocess.run([*command, "--self-test"], env=env, timeout=120).returncode == 0)
         check("rien d'écrit à côté du programme", [p.name for p in folder.iterdir()] == [program.name])
 

@@ -7,7 +7,7 @@ from tkinter import ttk
 
 from .system import IS_MAC, IS_WINDOWS
 
-FONT_FAMILY = "Segoe UI" if IS_WINDOWS else "Helvetica Neue" if IS_MAC else "DejaVu Sans"
+FONT_FAMILY = "Segoe UI" if IS_WINDOWS else ".AppleSystemUIFont" if IS_MAC else "DejaVu Sans"
 
 
 def pt(size: int) -> int:
