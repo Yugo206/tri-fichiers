@@ -1988,9 +1988,14 @@ def enable_dpi_awareness() -> None:
             pass
 
 
+_running: TriFichiersApp | None = None
+
+
 def run(initial_folder: str | None = None) -> None:
     enable_dpi_awareness()
+    global _running
     root = tk.Tk()
-    TriFichiersApp(root, initial_folder)
+    # Gardée jusqu'à la fin du processus : effacée par un aperçu encore en cours à la fermeture, elle ferait planter Tk.
+    _running = TriFichiersApp(root, initial_folder)
     root.after(50, lambda: (root.lift(), root.focus_force()))  # devant les autres fenêtres à l'ouverture
     root.mainloop()

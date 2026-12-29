@@ -1,3 +1,4 @@
+import gc
 import os
 import sys
 import tkinter as tk
@@ -41,3 +42,7 @@ def make_app(tmp_path, monkeypatch):
             app.on_close()
         except tk.TclError:
             pass  # déjà fermée par le test
+    # Tk plante si une fenêtre fermée est effacée de la mémoire par un autre thread (aperçus du test suivant).
+    app = None
+    opened.clear()
+    gc.collect()
