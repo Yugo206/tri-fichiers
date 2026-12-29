@@ -15,18 +15,27 @@ def pt(size: int) -> int:
     return round(size * 4 / 3) if IS_MAC else size
 
 
+
+def short_path(path: str, limit: int = 60) -> str:
+    return path if len(path) <= limit else "…" + path[-(limit - 1):]
+
+
+def capitalized(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
 PALETTES = {
     "dark": {
         "bg": "#1c1c1c", "surface": "#262626", "hover": "#303030", "border": "#333333",
         "text": "#ececec", "muted": "#8c8c8c", "faint": "#5a5a5a", "text_bg": "#222222",
         "delete": "#f07167", "keep": "#5cc98a", "move": "#72a7ff", "skip": "#c8c8c8",
-        "track": "#3a3a3a", "fill": "#72a7ff", "banner": "#25303f",
+        "track": "#3a3a3a", "fill": "#72a7ff", "banner": "#25303f", "fixed": "#e0a856",
     },
     "light": {
         "bg": "#fafafa", "surface": "#ffffff", "hover": "#f0f0f0", "border": "#dedede",
         "text": "#1f1f1f", "muted": "#6b6b6b", "faint": "#b5b5b5", "text_bg": "#ffffff",
         "delete": "#d64541", "keep": "#23955a", "move": "#2c6fd1", "skip": "#4a4a4a",
-        "track": "#e2e2e2", "fill": "#2c6fd1", "banner": "#e8f0fc",
+        "track": "#e2e2e2", "fill": "#2c6fd1", "banner": "#e8f0fc", "fixed": "#a86a00",
     },
 }
 
@@ -152,16 +161,20 @@ class SeekBar(tk.Canvas):
 class ScrollableFrame(ttk.Frame):
     """Cadre qui défile à la molette quand son contenu dépasse la fenêtre."""
 
-    def __init__(self, master, **kw) -> None:
+    def __init__(self, master, max_width: int = 10_000, **kw) -> None:
         super().__init__(master, **kw)
+        self.max_width = max_width
         self.canvas = tk.Canvas(self, highlightthickness=0, bd=0)
         self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
         self.inner = ttk.Frame(self.canvas, padding=(4, 4, 18, 12))
-        self._window = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
+        # Largeur toujours imposée : sinon elle dépendrait du texte, qui revient à la ligne selon la largeur.
+        self._window = self.canvas.create_window(0, 0, window=self.inner, anchor="nw", width=min(600, max_width))
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
         self.canvas.grid(row=0, column=0, sticky="nsew")
         self.scrollbar.grid(row=0, column=1, sticky="ns")
         self.columnconfigure(0, weight=1)
+        # place gardée quand la barre est cachée : sinon la largeur, donc la hauteur du texte, changerait sans fin
+        self.columnconfigure(1, minsize=self.scrollbar.winfo_reqwidth())
         self.rowconfigure(0, weight=1)
         self.inner.bind("<Configure>", self._update_region)
         self.canvas.bind("<Configure>", self._fit_width)
@@ -174,9 +187,21 @@ class ScrollableFrame(ttk.Frame):
 
     def _update_region(self, _event=None) -> None:
         self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        self._show_scrollbar()
+
+    def _show_scrollbar(self) -> None:
+        if self.inner.winfo_height() > self.canvas.winfo_height():
+            self.scrollbar.grid()
+        else:
+            self.scrollbar.grid_remove()
 
     def _fit_width(self, event) -> None:
-        self.canvas.itemconfigure(self._window, width=event.width)
+        if event.width > 100:  # pas encore affiché
+            self.canvas.itemconfigure(self._window, width=min(event.width, self.max_width))
+        self._show_scrollbar()
+
+    def to_top(self) -> None:
+        self.canvas.yview_moveto(0)
 
     def _wheel(self, event) -> None:
         if not self.winfo_ismapped():

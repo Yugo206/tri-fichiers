@@ -12,14 +12,14 @@ import os
 import re
 import sys
 import threading
-import tkinter as tk
 from dataclasses import dataclass
 from pathlib import Path
 from tkinter import ttk
 
 from . import __version__
+from .pages import Card, SidePages
 from .updater import REPO_ID, _get, is_newer, parse_version
-from .widgets import FONT_FAMILY, pt
+from .widgets import capitalized
 
 log = logging.getLogger("trifichiers")
 
@@ -78,31 +78,40 @@ def merge(online: list[Note], bundled: list[Note]) -> list[Note]:
     return sorted(notes.values(), key=lambda n: parse_version(n.version), reverse=True)
 
 
-class NewsTab(ttk.Frame):
+GROUP_STYLES = {"nouveau": "New.TLabel", "amélioré": "Better.TLabel", "corrigé": "Fixed.TLabel"}
+
+
+def plain(text: str) -> str:
+    """Retire la mise en forme de GitHub : gras, liens, code."""
+    return re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text).replace("**", "").replace("`", "").strip()
+
+
+def parse(text: str) -> list[tuple[str, list[tuple[str, str]]]]:
+    """Une note en groupes : [(« Nouveau », [(titre, explication), …]), …]"""
+    groups: list[tuple[str, list[tuple[str, str]]]] = [("", [])]
+    for line in map(str.strip, text.splitlines()):
+        if line.startswith("#"):
+            groups.append((plain(line.lstrip("#")), []))
+        elif line:
+            line = re.sub(r"^[-*] ", "", line)
+            match = re.match(r"\*\*(.+?)\*\*\s*[:,]\s*(.+)", line)  # « **Titre** : explication »
+            title, detail = (match[1], capitalized(match[2])) if match else (line, "")
+            groups[-1][1].append((plain(title), plain(detail)))
+    return [group for group in groups if group[1]]
+
+
+class NewsTab(SidePages):
+    """Une version à la fois, la plus récente d'abord."""
+
     def __init__(self, master, on_close) -> None:
-        super().__init__(master, padding=(24, 16, 14, 14))
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(1, weight=1)
-        self.title = ttk.Label(self, text="Quoi de neuf ?", style="Big.TLabel")
-        self.title.grid(row=0, column=0, sticky="w", pady=(0, 10))
-        self.text = tk.Text(self, wrap="word", bd=0, highlightthickness=0, padx=0, pady=0, cursor="arrow",
-                            font=(FONT_FAMILY, pt(11)), state="disabled", takefocus=False)
-        self.text.grid(row=1, column=0, sticky="nsew")
-        scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.text.yview)
-        scrollbar.grid(row=1, column=1, sticky="ns", padx=(8, 0))
-        self.text.configure(yscrollcommand=scrollbar.set)
-        bottom = ttk.Frame(self)
-        bottom.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(14, 0))
-        bottom.columnconfigure(0, weight=1)
-        self.source = ttk.Label(bottom, text="", style="Small.TLabel")
-        self.source.grid(row=0, column=0, sticky="w")
-        ttk.Button(bottom, text="Aller au tri", style="Accent.TButton", command=on_close,
-                   takefocus=False).grid(row=0, column=1, sticky="e")
+        super().__init__(master, on_show=self._show)
+        self.on_close = on_close
+        self.source = self.footer
         self.notes = bundled_notes()
         self.ready_version = ""  # version téléchargée, installée à la fermeture
         self._state = ""  # "" (à demander), "loading", "done"
         self._result: list[Note] | Exception | None = None
-        self.render()
+        self.render(__version__)
 
     # ------------------------------------------------------- récupération --
     def load(self) -> None:
@@ -110,7 +119,7 @@ class NewsTab(ttk.Frame):
         if self._state:
             return
         self._state, self._result = "loading", None
-        self.source.configure(text="Récupération des notes sur GitHub…")
+        self.source.configure(text="Lecture sur GitHub…")
         threading.Thread(target=self._worker, daemon=True, name="nouveautes").start()
         self.after(100, self._poll)
 
@@ -126,61 +135,57 @@ class NewsTab(ttk.Frame):
         elif isinstance(self._result, Exception):
             log.info("notes de version non récupérées : %s", self._result)
             self._state = ""  # nouvel essai la prochaine fois que l'onglet est ouvert
-            self.source.configure(text="GitHub est injoignable : notes fournies avec le programme.")
+            self.source.configure(text="GitHub est injoignable : voici les notes fournies avec le programme.")
         else:
             self._state = "done"
             self.notes = merge(self._result, bundled_notes())
-            self.source.configure(text="Notes de version récupérées sur GitHub.")
-            self.render()
+            arrived = self.ready_version if self.ready_version not in self.items else ""
+            self.source.configure(text="Notes lues sur GitHub.")
+            self.render(arrived)
 
     def set_ready(self, version: str) -> None:
         self.ready_version = version
         if self._state == "done":
             self._state = ""  # la note de cette version est peut-être plus récente que notre copie
-        self.render()
+        self.render(version)
 
     # ---------------------------------------------------------- affichage --
-    def _status(self, note: Note) -> str:
+    def _status(self, note: Note) -> tuple[str, str]:
+        """(en bref pour la liste, phrase pour la page)"""
         if note.version == self.ready_version:
-            return "prête, elle s'installera à la fermeture du programme"
+            return "prête", "Prête : elle s'installera à la fermeture du programme."
         if note.version == __version__:
-            return "la version que tu utilises"
-        return "disponible" if is_newer(note.version) else ""
+            return "installée", "C'est la version que tu utilises."
+        return ("disponible", "Disponible.") if is_newer(note.version) else ("", "")
 
-    def render(self) -> None:
-        text = self.text
-        text.configure(state="normal")
-        text.delete("1.0", "end")
-        for note in self.notes:
-            text.insert("end", f"Version {note.version}", "version")
-            details = " · ".join(filter(None, (self._status(note), note.date)))
-            text.insert("end", f"    {details}\n", "details")
-            for line in note.text.splitlines():
-                self._insert_line(line.strip())
-        if not self.notes:
-            text.insert("end", "Aucune note de version pour l'instant.\n")
-        text.configure(state="disabled")
+    def render(self, version: str = "") -> None:
+        """Refait la liste ; garde la version affichée, sauf si `version` en désigne une autre."""
+        self.set_items([(n.version, f"Version {n.version}", self._status(n)[0] or n.date) for n in self.notes])
+        wanted = version or self.current
+        if wanted not in self.items:
+            wanted = next((v for v in (self.current, __version__, *self.items) if v in self.items), "")
+        self.select(wanted)
 
-    def _insert_line(self, line: str) -> None:
-        if not line:
+    def _show(self, version: str) -> None:
+        for child in self.inner.winfo_children():
+            child.destroy()
+        page = ttk.Frame(self.inner)
+        page.grid(row=0, column=0, sticky="ew")
+        page.columnconfigure(0, weight=1)
+        header = ttk.Frame(page)
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 18))
+        header.columnconfigure(0, weight=1)
+        note = next((n for n in self.notes if n.version == version), None)
+        ttk.Label(header, text=f"Version {version}" if note else "Aucune note pour l'instant",
+                  style="PageTitle.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Button(header, text="Aller au tri", style="Accent.TButton", command=self.on_close,
+                   takefocus=False).grid(row=0, column=1, sticky="ne")
+        if note is None:
             return
-        style = "paragraph"
-        if line.startswith("#"):
-            line, style = line.lstrip("# "), "subtitle"
-        elif line[:2] in ("- ", "* "):
-            line, style = "•  " + line[2:], "item"
-        line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line).replace("`", "")
-        for i, part in enumerate(line.split("**")):
-            self.text.insert("end", part, (style, "bold") if i % 2 else style)
-        self.text.insert("end", "\n", style)
-
-    def set_palette(self, p: dict) -> None:
-        text = self.text
-        text.configure(bg=p["bg"], fg=p["text"], selectbackground="#3d6fb4", selectforeground="white")
-        text.tag_configure("version", font=(FONT_FAMILY, pt(13), "bold"), spacing1=14, spacing3=6)
-        text.tag_configure("details", font=(FONT_FAMILY, pt(10)), foreground=p["muted"])
-        text.tag_configure("subtitle", font=(FONT_FAMILY, pt(11), "bold"), spacing1=8, spacing3=4)
-        text.tag_configure("item", lmargin1=6, lmargin2=24, spacing1=3, spacing3=3)
-        text.tag_configure("paragraph", spacing1=3, spacing3=3)
-        text.tag_configure("bold", font=(FONT_FAMILY, pt(11), "bold"))
-
+        details = "   ·   ".join(filter(None, (note.date, self._status(note)[1])))
+        if details:
+            ttk.Label(header, text=details, style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(4, 0))
+        for name, items in parse(note.text):
+            card = Card(page, name, title_style=GROUP_STYLES.get(name.lower(), "Strong.TLabel"))
+            for title, detail in items:
+                card.text(title, detail, strong=bool(detail))

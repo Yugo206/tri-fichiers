@@ -25,15 +25,16 @@ from .media import MediaController
 from .onboarding import SetupWizard
 from .previews import Preview, build_preview, format_duration
 from .progress import PROGRESS_FILENAME, ProgressStore
-from .scanner import CATEGORY_LABELS, FileItem, human_size, norm, scan_folder
+from .scanner import FileItem, human_size, norm, scan_folder
 from .session import FOLDER_TRASH, KEEP_MOVE, MOVE, PERMANENT, RENAME, SKIP, TRASH, SortSession
 from .settings import (CATEGORY_KEYS, MAX_FAVORITES, ORGANIZE_MODES, SORT_ORDERS, candidate_paths,
                        load_settings, save_settings)
-from .installation import add_to_linux_menu, appimage, mac_app_misplaced, register_running, uses_user_folder
+from .installation import add_to_linux_menu, mac_app_misplaced, register_running, uses_user_folder
 from .news import NewsTab
-from .system import IS_MAC, IS_WINDOWS, MOD, MOD_EVENT, TRASH_NAME, clean_env
+from .settings_tab import SettingsTab
+from .system import IS_MAC, IS_WINDOWS, MOD, MOD_EVENT, clean_env
 from .updater import create_updater, fetch_latest, is_newer
-from .widgets import FONT_FAMILY, PALETTES, RoundButton, ScrollableFrame, SeekBar, pt
+from .widgets import FONT_FAMILY, PALETTES, RoundButton, SeekBar, capitalized, pt, short_path
 
 log = logging.getLogger("trifichiers")
 
@@ -73,10 +74,6 @@ def show_in_file_manager(path: str) -> None:
 def plural(n: int, word: str, plural_word: str | None = None) -> str:
     """plural(2, "gardé") -> « 2 gardés »."""
     return f"{n} {word if n <= 1 else (plural_word or word + 's')}"
-
-
-def short_path(path: str, limit: int = 60) -> str:
-    return path if len(path) <= limit else "…" + path[-(limit - 1):]
 
 
 class TriFichiersApp:
@@ -127,6 +124,8 @@ class TriFichiersApp:
         root.minsize(900, 600)
         root.report_callback_exception = self._on_tk_error
         self._set_icon()
+        # à chaque changement de thème, sv_ttk impose sa couleur à tous les textes déjà créés
+        root.bind("<<ThemeChanged>>", lambda e: root.after_idle(self._restore_text_colors) if e.widget is root else None)
         self._apply_ttk_theme()
         self._build_ui()
         self.apply_theme()
@@ -191,7 +190,7 @@ class TriFichiersApp:
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill="both", expand=True, padx=10, pady=(8, 10))
         self.tab_sort = ttk.Frame(self.notebook, padding=(14, 12, 14, 8))
-        self.tab_settings = ScrollableFrame(self.notebook, padding=(10, 8, 0, 0))
+        self.tab_settings = SettingsTab(self.notebook, self)
         self.notebook.add(self.tab_sort, text="   Tri   ")
         self.tab_news = NewsTab(self.notebook, on_close=lambda: self.notebook.select(self.tab_sort))
         self.notebook.add(self.tab_settings, text="   Paramètres   ")
@@ -203,7 +202,7 @@ class TriFichiersApp:
         for key in ("<Left>", "<Right>"):
             self.root.unbind_class("TNotebook", key)
         self._build_sort_tab()
-        self._build_settings_tab(self.tab_settings.inner)
+        self._rebuild_move_menu()
 
     def _build_sort_tab(self) -> None:
         tab = self.tab_sort
@@ -346,182 +345,17 @@ class TriFichiersApp:
         self.move_menu = tk.Menu(self.root, tearoff=0)
 
     # ---------------------------------------------------- onglet réglages --
-    def _section(self, parent, row: int, col: int, title: str) -> ttk.Frame:
-        box = ttk.Frame(self._settings_columns[col])
-        box.grid(row=row, column=0, sticky="new", pady=(0, 24))
-        box.columnconfigure(0, weight=1)
-        ttk.Label(box, text=title, style="Section.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 8))
-        body = ttk.Frame(box)
-        body.grid(row=1, column=0, sticky="ew", padx=(2, 0))
-        body.columnconfigure(0, weight=1)
-        return body
-
-    def _build_settings_tab(self, tab) -> None:
-        s = self.settings
-        tab.columnconfigure(0, weight=1, uniform="col")
-        tab.columnconfigure(1, weight=1, uniform="col")
-        self._settings_columns = []
-        for col in (0, 1):
-            frame = ttk.Frame(tab)
-            frame.grid(row=0, column=col, sticky="new", padx=(0, 28) if col == 0 else (0, 0))
-            frame.columnconfigure(0, weight=1)
-            self._settings_columns.append(frame)
-
-        self.var_keep_action = tk.StringVar(value=s.keep_action)
-        self.var_keep_folder = tk.StringVar(value=s.keep_folder)
-        self.var_organize = tk.StringVar(value=ORGANIZE_MODES[s.organize_by])
-        self.var_confirm = tk.BooleanVar(value=s.confirm_delete)
-        self.var_no_trash = tk.StringVar(value=s.no_trash_action)
-        self.var_subfolders = tk.BooleanVar(value=s.include_subfolders)
-        self.var_hidden = tk.BooleanVar(value=s.include_hidden)
-        self.var_group = tk.BooleanVar(value=s.group_by_type)
-        self.var_categories = {c: tk.BooleanVar(value=c in s.categories) for c in CATEGORY_KEYS}
-        self.var_sort = tk.StringVar(value=SORT_ORDERS[s.sort_order])
-        self.var_autoplay = tk.BooleanVar(value=s.autoplay)
-        self.var_start_muted = tk.BooleanVar(value=s.muted)
-        self.var_theme = tk.StringVar(value=s.theme)
-        self.var_auto_update = tk.BooleanVar(value=s.auto_update)
-        self.var_duplicates = tk.BooleanVar(value=s.detect_duplicates)
-        self.var_bad_photos = tk.BooleanVar(value=s.detect_bad_photos)
-
-        # ---- colonne gauche
-        files = self._section(tab, 0, 0, "Fichiers à trier")
-        ttk.Checkbutton(files, text="Inclure les sous-dossiers", variable=self.var_subfolders,
-                        command=self.on_filters_changed).grid(row=0, column=0, sticky="w", pady=2)
-        ttk.Checkbutton(files, text="Inclure les fichiers cachés", variable=self.var_hidden,
-                        command=self.on_filters_changed).grid(row=1, column=0, sticky="w", pady=2)
-        ttk.Label(files, text="Types de fichiers, dans l'ordre où ils sont proposés :",
-                  style="Muted.TLabel").grid(row=2, column=0, sticky="w", pady=(12, 4))
-        self.order_frame = ttk.Frame(files)
-        self.order_frame.grid(row=3, column=0, sticky="ew")
-        self._build_order_rows()
-        ttk.Checkbutton(files, text="Regrouper par type (sinon tout est mélangé)", variable=self.var_group,
-                        command=self.on_filters_changed).grid(row=4, column=0, sticky="w", pady=(8, 2))
-        sort_row = ttk.Frame(files)
-        sort_row.grid(row=5, column=0, sticky="w", pady=(8, 0))
-        ttk.Label(sort_row, text="Ordre :").grid(row=0, column=0, padx=(0, 10))
-        sort_box = ttk.Combobox(sort_row, textvariable=self.var_sort, values=list(SORT_ORDERS.values()),
-                                state="readonly", width=30)
-        sort_box.grid(row=0, column=1)
-        sort_box.bind("<<ComboboxSelected>>", lambda e: self.on_filters_changed())
-
-        play = self._section(tab, 1, 0, "Vidéos et musiques")
-        ttk.Checkbutton(play, text="Lancer la lecture automatiquement", variable=self.var_autoplay,
-                        command=self.on_settings_changed).grid(row=0, column=0, sticky="w", pady=2)
-        ttk.Checkbutton(play, text="Son coupé par défaut", variable=self.var_start_muted,
-                        command=self.on_mute_setting_changed).grid(row=1, column=0, sticky="w", pady=2)
-
-        helpers = self._section(tab, 2, 0, "Aide au tri")
-        ttk.Checkbutton(helpers, text="Signaler les doublons (fichiers identiques)", variable=self.var_duplicates,
-                        command=self.on_duplicates_setting_changed).grid(row=0, column=0, sticky="w", pady=2)
-        ttk.Checkbutton(helpers, text="Signaler les photos floues ou très sombres", variable=self.var_bad_photos,
-                        command=self.on_bad_photos_setting_changed).grid(row=1, column=0, sticky="w", pady=2)
-
-        look = self._section(tab, 3, 0, "Apparence")
-        ttk.Radiobutton(look, text="Sombre", value="dark", variable=self.var_theme,
-                        command=self.on_theme_changed).grid(row=0, column=0, sticky="w", pady=2)
-        ttk.Radiobutton(look, text="Clair", value="light", variable=self.var_theme,
-                        command=self.on_theme_changed).grid(row=1, column=0, sticky="w", pady=2)
-        ttk.Button(look, text="Refaire la configuration de départ", command=self.start_wizard).grid(
-            row=2, column=0, sticky="w", pady=(10, 0))
-
-        # ---- colonne droite
-        keep = self._section(tab, 0, 1, "Bouton « Garder »")
-        ttk.Radiobutton(keep, text="Laisser le fichier à sa place", value="stay", variable=self.var_keep_action,
-                        command=self.on_settings_changed).grid(row=0, column=0, sticky="w", pady=2)
-        ttk.Radiobutton(keep, text="Le déplacer dans ce dossier :", value="move", variable=self.var_keep_action,
-                        command=self.on_settings_changed).grid(row=1, column=0, sticky="w", pady=2)
-        folder_row = ttk.Frame(keep)
-        folder_row.grid(row=2, column=0, sticky="ew", pady=(4, 0), padx=(28, 0))
-        folder_row.columnconfigure(0, weight=1)
-        ttk.Entry(folder_row, textvariable=self.var_keep_folder, state="readonly").grid(row=0, column=0, sticky="ew")
-        ttk.Button(folder_row, text="Choisir…", command=self.choose_keep_folder).grid(row=0, column=1, padx=(8, 0))
-
-        move = self._section(tab, 1, 1, "Bouton « Ranger » : dossiers favoris")
-        self.favorites_frame = ttk.Frame(move)
-        self.favorites_frame.grid(row=0, column=0, sticky="ew")
-        self.favorites_frame.columnconfigure(1, weight=1)
-        ttk.Button(move, text="Ajouter un dossier…", command=self.add_favorite).grid(
-            row=1, column=0, sticky="w", pady=(8, 0))
-        ttk.Label(move, text="Classer automatiquement dans des sous-dossiers\n(pour « Ranger » et « Garder et déplacer ») :",
-                  style="Muted.TLabel", justify="left").grid(row=2, column=0, sticky="w", pady=(14, 4))
-        organize_box = ttk.Combobox(move, textvariable=self.var_organize, values=list(ORGANIZE_MODES.values()),
-                                    state="readonly", width=40)
-        organize_box.grid(row=3, column=0, sticky="w")
-        organize_box.bind("<<ComboboxSelected>>", lambda e: self.on_settings_changed())
-        self._build_favorite_rows()
-
-        delete = self._section(tab, 2, 1, "Bouton « Supprimer »")
-        ttk.Label(delete, text=f"Les fichiers vont dans {TRASH_NAME} (récupérables).",
-                  style="Muted.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Checkbutton(delete, text="Demander confirmation à chaque fois", variable=self.var_confirm,
-                        command=self.on_settings_changed).grid(row=1, column=0, sticky="w", pady=(8, 2))
-        ttk.Label(delete, text="Clé USB ou lecteur réseau (pas de Corbeille) :").grid(
-            row=2, column=0, sticky="w", pady=(10, 2))
-        ttk.Radiobutton(delete, text=f"Mettre de côté dans « {TRASH_FOLDER_NAME} » (conseillé)",
-                        value="folder", variable=self.var_no_trash, command=self.on_settings_changed).grid(
-            row=3, column=0, sticky="w", pady=2)
-        ttk.Radiobutton(delete, text="Supprimer définitivement", value="permanent", variable=self.var_no_trash,
-                        command=self.on_settings_changed).grid(row=4, column=0, sticky="w", pady=2)
-
-        about = self._section(tab, 3, 1, "Mises à jour")
-        ttk.Checkbutton(about, text="Mettre à jour automatiquement", variable=self.var_auto_update,
-                        command=self.on_settings_changed).grid(row=0, column=0, sticky="w", pady=2)
-        row = ttk.Frame(about)
-        row.grid(row=1, column=0, sticky="w", pady=(8, 0))
-        ttk.Button(row, text="Vérifier maintenant", command=lambda: self._start_update_check(manual=True)).grid(
-            row=0, column=0)
-        ttk.Button(row, text="Ouvrir le journal", command=self.open_log).grid(row=0, column=1, padx=(8, 0))
-        self.version_label = ttk.Label(about, text=f"Version {__version__}", style="Muted.TLabel")
-        self.version_label.grid(row=2, column=0, sticky="w", pady=(8, 0))
-        if appimage():
-            ttk.Button(about, text="Ajouter au menu des applications", command=self.add_to_menu).grid(
-                row=3, column=0, sticky="w", pady=(8, 0))
-
-        ttk.Label(tab, text="Les réglages sont enregistrés automatiquement.", style="Small.TLabel").grid(
-            row=1, column=0, columnspan=2, sticky="w")
-
-    def _build_order_rows(self) -> None:
-        for child in self.order_frame.winfo_children():
-            child.destroy()
-        order = self.settings.category_order
-        for i, key in enumerate(order):
-            ttk.Label(self.order_frame, text=f"{i + 1}.", style="Muted.TLabel", width=3).grid(row=i, column=0)
-            ttk.Checkbutton(self.order_frame, text=CATEGORY_LABELS[key], variable=self.var_categories[key],
-                            command=self.on_filters_changed).grid(row=i, column=1, sticky="w", pady=1)
-            up = ttk.Button(self.order_frame, text="▲", width=3, command=lambda k=key: self.move_category(k, -1))
-            down = ttk.Button(self.order_frame, text="▼", width=3, command=lambda k=key: self.move_category(k, 1))
-            up.grid(row=i, column=2, padx=(16, 2), pady=1)
-            down.grid(row=i, column=3, pady=1)
-            if i == 0:
-                up.state(["disabled"])
-            if i == len(order) - 1:
-                down.state(["disabled"])
-        self.order_frame.columnconfigure(1, minsize=170)
-
     def move_category(self, key: str, delta: int) -> None:
         order = self.settings.category_order
         i = order.index(key)
         j = i + delta
         if 0 <= j < len(order):
             order[i], order[j] = order[j], order[i]
-            self._build_order_rows()
+            self.tab_settings.build_order_rows()
             self.on_filters_changed()
 
     def _build_favorite_rows(self) -> None:
-        for child in self.favorites_frame.winfo_children():
-            child.destroy()
-        favorites = self.settings.favorite_folders
-        if not favorites:
-            ttk.Label(self.favorites_frame, text="Aucun dossier pour l'instant. Ajoute les dossiers où tu ranges\n"
-                                                 "souvent tes fichiers (ex. « Vacances », « Papiers »).",
-                      style="Muted.TLabel", justify="left").grid(row=0, column=0, columnspan=3, sticky="w")
-        for i, folder in enumerate(favorites):
-            ttk.Label(self.favorites_frame, text=f"{i + 1}", style="Strong.TLabel", width=2).grid(
-                row=i, column=0, sticky="w", pady=2)
-            ttk.Label(self.favorites_frame, text=short_path(folder, 46)).grid(row=i, column=1, sticky="w", pady=2)
-            ttk.Button(self.favorites_frame, text="Retirer", width=7,
-                       command=lambda f=folder: self.remove_favorite(f)).grid(row=i, column=2, padx=(8, 0), pady=2)
+        self.tab_settings.build_favorite_rows()
         self._rebuild_move_menu()
 
     # -------------------------------------------------------------- thème --
@@ -544,12 +378,23 @@ class TriFichiersApp:
         style.configure("Link.TLabel", foreground=p["fill"], font=(FONT_FAMILY, pt(9), "underline"))
         style.configure("Title.TLabel", font=(FONT_FAMILY, pt(14), "bold"))
         style.configure("Heading.TLabel", font=(FONT_FAMILY, pt(12), "bold"))
-        style.configure("Section.TLabel", font=(FONT_FAMILY, pt(12), "bold"))
+        style.configure("PageTitle.TLabel", font=(FONT_FAMILY, pt(18), "bold"))
+        for name, color in (("New", "move"), ("Better", "keep"), ("Fixed", "fixed")):  # onglet « Quoi de neuf ? »
+            style.configure(f"{name}.TLabel", foreground=p[color], font=(FONT_FAMILY, pt(11), "bold"))
         style.configure("Strong.TLabel", font=(FONT_FAMILY, pt(10), "bold"))
         style.configure("Big.TLabel", font=(FONT_FAMILY, pt(22), "bold"))
         style.configure("Glyph.TLabel", font=(FONT_FAMILY, pt(54)), foreground=p["faint"])
         style.configure("Body.TLabel", font=(FONT_FAMILY, pt(11)), foreground=p["muted"])
         self.root.configure(bg=p["bg"])
+
+    def _restore_text_colors(self) -> None:
+        """Rend à chaque texte la couleur de son style (gris, rouge…)."""
+        todo = [self.root]
+        while todo:
+            widget = todo.pop()
+            todo.extend(widget.winfo_children())
+            if widget.winfo_class() == "TLabel" and str(widget.cget("foreground")):
+                widget.configure(foreground="")
 
     def apply_theme(self) -> None:
         self._apply_ttk_theme()
@@ -560,7 +405,7 @@ class TriFichiersApp:
         for btn in self.round_buttons:
             btn.set_palette(p)
         self.seekbar.set_palette(p)
-        self.tab_settings.set_background(p["bg"])
+        self.tab_settings.set_palette(p)
         self.tab_news.set_palette(p)
         self.banner.configure(bg=p["banner"])
         self.banner_buttons.configure(bg=p["banner"])
@@ -1782,7 +1627,7 @@ class TriFichiersApp:
             return
         if not self.updater.can_update:
             if manual:
-                self.version_label.configure(text=f"Version {__version__} — {self.updater.blocked_reason}")
+                self.tab_settings.set_update_status(capitalized(self.updater.blocked_reason))
             return
         if self._update_state in ("checking", "downloading"):
             return
@@ -1792,7 +1637,7 @@ class TriFichiersApp:
             return
         self._update_state = "checking"
         if manual:
-            self.version_label.configure(text=f"Version {__version__} — recherche d'une mise à jour…")
+            self.tab_settings.set_update_status("Recherche d'une mise à jour…")
         threading.Thread(target=self._update_worker, args=(manual,), daemon=True, name="maj").start()
 
     def _update_worker(self, manual: bool) -> None:
@@ -1812,18 +1657,16 @@ class TriFichiersApp:
             self._update_state = ""
             log.info("mise à jour non disponible : %s", exc)
             if manual:
-                self.root.after(0, lambda: self.version_label.configure(
-                    text=f"Version {__version__} — impossible de vérifier pour l'instant "
-                         "(pas d'internet, ou versions pas encore accessibles)."))
+                self.root.after(0, lambda: self.tab_settings.set_update_status(
+                    "Impossible de vérifier pour l'instant. Réessaie plus tard, avec internet."))
 
     def _update_up_to_date(self, manual: bool) -> None:
         if manual:
-            self.version_label.configure(text=f"Version {__version__} — c'est la plus récente.")
+            self.tab_settings.set_update_status("C'est la plus récente.")
 
     def _update_ready(self, version: str) -> None:
         self._update_state = "ready"
-        self.version_label.configure(text=f"Version {__version__} — la version {version} sera installée "
-                                          "à la fermeture.")
+        self.tab_settings.set_update_status(f"La version {version} s'installera à la fermeture.")
         self.show_banner("update", f"La version {version} est prête. Elle s'installera toute seule à la fermeture.",
                          [("Quoi de neuf ?", self.show_news), ("Redémarrer maintenant", self.restart_for_update)])
         self.tab_news.set_ready(version)

@@ -2,15 +2,25 @@
 
 La partie de la version en cours est publiée sur GitHub et affichée dans l'onglet « Quoi de neuf ? ».
 Écrire pour les gens qui utilisent le programme : court, concret, sans jargon.
+Groupes : « Nouveau », « Amélioré », « Corrigé ». Lignes : « **Titre** : explication ».
 
 ## 1.4.0
 
-- **Tri Fichiers arrive sur Mac et sur Linux**, avec les mêmes fonctions et les mises à jour automatiques.
-- **Version à installer pour Windows** : elle s'ouvre bien plus vite et se range dans le menu Démarrer, avec une icône sur le Bureau si tu veux. Pas besoin de mot de passe administrateur.
-- **Onglet « Quoi de neuf ? »** : ce qui change à chaque mise à jour, avant et après l'installation.
+### Nouveau
+
+- **Sur Mac et Linux** : les mêmes fonctions que sous Windows, et les mêmes mises à jour automatiques.
+- **Version à installer pour Windows** : elle s'ouvre en moins d'une seconde, sans mot de passe administrateur. La version pour clé USB existe toujours.
+- **Onglet « Quoi de neuf ? »** : ce qui change à chaque mise à jour.
 - **GIF animés** : ils bougent pendant le tri. Espace les met en pause.
-- **Programme plus léger**, donc des mises à jour plus rapides à télécharger.
-- La version portable (un seul fichier, pour les clés USB) existe toujours et continue de se mettre à jour toute seule.
+
+### Amélioré
+
+- **Paramètres rangés** : une page par sujet, et une explication pour chaque réglage.
+- **Programme plus léger** : les mises à jour se téléchargent plus vite.
+
+### Corrigé
+
+- **Flèches du clavier** : elles ne changent plus d'onglet après un clic sur « Tri ».
 
 ## 1.3.0
 

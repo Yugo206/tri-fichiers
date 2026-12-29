@@ -29,7 +29,14 @@ def wait_loaded(app):
 
 
 def shown(app):
-    return app.tab_news.text.get("1.0", "end")
+    """Tout le texte de la page affichée."""
+    texts, todo = [], [app.tab_news.inner]
+    while todo:
+        widget = todo.pop(0)
+        todo[:0] = widget.winfo_children()
+        if widget.winfo_class() == "TLabel":
+            texts.append(str(widget.cget("text")))
+    return "\n".join(texts)
 
 
 def current_tab(app):
@@ -96,7 +103,7 @@ def test_next_version_is_announced_before_installing(make_app, online):
     app.show_news()
     app.root.update()
     wait_loaded(app)
-    assert "Version 9.0.0" in shown(app) and "prête" in shown(app)
+    assert "Version 9.0.0" in shown(app) and "Prête" in shown(app)
     assert "Une grande nouveauté ici" in shown(app)
 
 
@@ -108,3 +115,17 @@ def test_without_internet(make_app, monkeypatch):
     assert f"Version {__version__}" in shown(app)
     assert "injoignable" in app.tab_news.source.cget("text")
     assert app.tab_news._state == ""  # on réessaiera
+
+
+def test_note_layout():
+    text = "Bonjour\n### Nouveau\n- **GIF** : ils `bougent` [ici](https://x).\n- Reprise du **tri**\n### Vide\n"
+    assert news.parse(text) == [("", [("Bonjour", "")]),
+                                ("Nouveau", [("GIF", "Ils bougent ici."), ("Reprise du tri", "")])]
+
+
+def test_choosing_another_version(make_app, online):
+    app = make_app()
+    app.tab_news.select("1.1.0")
+    assert "Version 1.1.0" in shown(app) and f"Version {__version__}" not in shown(app)
+    app.tab_news.render()  # les notes de GitHub arrivent : la version choisie reste affichée
+    assert "Version 1.1.0" in shown(app)

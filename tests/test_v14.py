@@ -117,6 +117,37 @@ def test_arrows_sort_after_clicking_a_tab(tmp_path, make_app):
     assert app.session.stats.kept == 1
 
 
+def test_texts_keep_their_colors(make_app):
+    app = make_app()
+    for theme in ("light", "dark"):
+        app.var_theme.set(theme)
+        app.on_theme_changed()
+        pump(app, lambda: False, 0.2)
+        assert str(app.tab_settings.footer.cget("foreground")) == ""  # couleur du style : gris
+
+
+def test_settings_rows(make_app):
+    app = make_app()
+    tab = app.tab_settings
+    for key, _ in tab.PAGES:
+        tab.select(key)
+        app.root.update()
+        assert [k for k, page in tab.pages.items() if page.winfo_manager()] == [key]
+    app.move_category("video", -1)
+    assert app.settings.category_order[0] == "video"
+    before = app.settings.include_hidden
+    row = next(w for w in walk(tab.pages["files"]) if getattr(w, "labels", None)
+               and w.labels[0].cget("text") == "Inclure les fichiers cachés")
+    row.labels[0].event_generate("<Button-1>")  # cliquer sur le texte suffit
+    assert app.settings.include_hidden is not before
+
+
+def walk(widget):
+    yield widget
+    for child in widget.winfo_children():
+        yield from walk(child)
+
+
 def test_certificates_come_with_the_program(monkeypatch):
     connexion.ssl_context.cache_clear()
     monkeypatch.setenv("SSL_CERT_FILE", "/inexistant")

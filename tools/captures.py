@@ -284,9 +284,10 @@ def main() -> None:
     add(900, shot("10_termine"))
     add(100, lambda: app.notebook.select(1))
     add(700, shot("11_parametres"))
-    add(100, lambda: app.tab_settings.canvas.yview_moveto(1.0))
-    add(500, shot("12_parametres_suite"))
-    add(100, lambda: (app.tab_settings.canvas.yview_moveto(0), app.notebook.select(0)))
+    for number, key in ((12, "keep"), (29, "delete"), (30, "look"), (31, "program")):
+        add(100, lambda k=key: app.tab_settings.select(k))
+        add(500, shot(f"{number}_parametres_{key}"))
+    add(100, lambda: app.notebook.select(0))
     # reprise : on rouvre le dossier, les fichiers déjà triés sont masqués
     add(100, lambda: app.open_folder(str(DEMO)))
     add(1200, shot("13_reprise_du_tri"))
