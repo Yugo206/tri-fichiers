@@ -11,6 +11,7 @@ from trifichiers.actions import ActionError
 from trifichiers.imageedit import rotate_file
 from trifichiers.previews import build_preview
 from trifichiers.scanner import scan_folder
+from trifichiers.widgets import HIDDEN_SCROLLBAR
 
 COLORS = [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
 
@@ -153,7 +154,7 @@ def test_scrollbar_only_when_needed(make_app):
                 pump(app, lambda: False, 0.15)
                 scroll = tab.scroll
                 needed = scroll.inner.winfo_reqheight() > scroll.canvas.winfo_height()
-                assert bool(scroll.scrollbar.winfo_manager()) is needed, (size, key)
+                assert (str(scroll.scrollbar.cget("style")) != HIDDEN_SCROLLBAR) is needed, (size, key)
 
 
 def walk(widget):

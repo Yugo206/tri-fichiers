@@ -35,7 +35,7 @@ from .news import NewsTab
 from .settings_tab import SettingsTab
 from .system import IS_MAC, IS_WINDOWS, MOD, MOD_EVENT, clean_env
 from .updater import create_updater, fetch_latest, is_newer
-from .widgets import FONT_FAMILY, PALETTES, RoundButton, SeekBar, capitalized, pt, short_path
+from .widgets import FONT_FAMILY, HIDDEN_SCROLLBAR, PALETTES, RoundButton, SeekBar, capitalized, pt, short_path
 
 log = logging.getLogger("trifichiers")
 
@@ -372,6 +372,7 @@ class TriFichiersApp:
         except Exception:
             style.theme_use("clam")
             style.configure("Accent.TButton")
+        style.layout(HIDDEN_SCROLLBAR, [])
         p = PALETTES[theme]
         style.configure("Muted.TLabel", foreground=p["muted"])
         style.configure("Small.TLabel", foreground=p["muted"], font=(FONT_FAMILY, pt(9)))
