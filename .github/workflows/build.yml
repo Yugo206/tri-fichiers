@@ -1,9 +1,8 @@
-name: Construire TriFichiers.exe
+name: Construire Tri Fichiers
 
 on:
-  push:
+  push:  # couvre aussi les pull requests : les deux ensemble doubleraient chaque construction
     branches: ["**"]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -35,6 +34,14 @@ jobs:
       - name: Tests (dont la vraie Corbeille Windows)
         run: python -m pytest -v
 
+      - name: Thème de l'ordinateur suivi en direct
+        timeout-minutes: 3
+        run: python tools/essai_theme.py
+
+      - name: Fermetures répétées (vidéo, musique, onglets)
+        timeout-minutes: 5
+        run: python tools/essai_fermeture.py 24
+
       - name: Captures d'écran sous Windows
         continue-on-error: true
         timeout-minutes: 5
@@ -47,8 +54,23 @@ jobs:
           path: captures/*.png
           if-no-files-found: ignore
 
-      - name: Construire le .exe
-        run: pyinstaller --noconfirm --clean TriFichiers.spec
+      - name: Construire le .exe portable et la version installée
+        env:
+          TRIFICHIERS_ESSAI: "1"
+        run: |
+          pyinstaller --noconfirm --clean TriFichiers.spec
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python tools/empaqueter.py
+
+      - name: Construire l'installateur
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $version = python -c "import trifichiers; print(trifichiers.__version__)"
+          & $iscc /Qp "/DAppVersion=$version" installer\TriFichiers.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem dist -File | Select-Object Name, Length
 
       - name: Vérifier que le .exe démarre (auto-test)
         shell: pwsh
@@ -60,8 +82,11 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: TriFichiers-windows
-          path: dist/TriFichiers.exe
+          name: publication-windows
+          path: |
+            dist/TriFichiers.exe
+            dist/TriFichiers-Installation.exe
+            dist/TriFichiers-installe.zip
           if-no-files-found: error
 
       # Les programmes installés se mettent à jour tout seuls : on ne publie jamais une version
@@ -75,6 +100,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python tools/essai_mise_a_jour.py redemarrage dist/TriFichiers.exe dist/TriFichiers.exe
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Essai de la version installée (installation, mises à jour, désinstallation)
+        timeout-minutes: 15
+        env:
+          PYTHONUTF8: "1"
+          CAPTURES_INSTALL: captures-installation
+        run: python tools/essai_installation.py dist/TriFichiers.exe dist/TriFichiers-Installation.exe dist/essai/TriFichiers-installe.zip
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-installation
+          path: captures-installation/*.png
+          if-no-files-found: ignore
 
       - name: L'adresse des mises à jour désigne bien ce dépôt
         shell: bash
@@ -107,19 +146,169 @@ jobs:
           path: captures-maj/*.png
           if-no-files-found: ignore
 
-      # Une « Release » est publiée automatiquement quand le numéro de version change
-      # sur la branche principale : c'est là que le programme va chercher ses mises à jour.
+  linux:
+    # Version ancienne d'Ubuntu exprès : le programme marche alors aussi sur les Linux plus récents.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Installer les dépendances
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb fuse3 fonts-dejavu-core desktop-file-utils libglib2.0-bin gsettings-desktop-schemas
+          pip install -r requirements.txt pyinstaller pytest
+
+      - name: Tests
+        run: xvfb-run -a python -m pytest -v
+
+      - name: Construire l'AppImage
+        env:
+          TRIFICHIERS_ESSAI: "1"
+        run: |
+          pyinstaller --noconfirm --clean TriFichiers.spec
+          installer/linux.sh
+
+      - name: Thème de l'ordinateur suivi en direct
+        timeout-minutes: 3
+        run: xvfb-run -a python tools/essai_theme.py
+
+      - name: Fermetures répétées (vidéo, musique, onglets)
+        timeout-minutes: 5
+        run: xvfb-run -a python tools/essai_fermeture.py 24
+
+      - name: Essai réel (démarrage et mises à jour)
+        timeout-minutes: 10
+        run: xvfb-run -a python tools/essai_unix.py dist/TriFichiers-linux-x86_64.AppImage dist/essai/TriFichiers-linux-x86_64.AppImage
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: publication-linux
+          path: dist/TriFichiers-linux-x86_64.AppImage
+          if-no-files-found: error
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { machine: macos-15, puce: arm64 }
+          - { machine: macos-15-intel, puce: x86_64 }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Installer les dépendances
+        run: pip install -r requirements.txt pyinstaller pytest
+
+      - name: Tests (dont la vraie Corbeille du Mac)
+        run: python -m pytest -v
+
+      - name: Thème de l'ordinateur suivi en direct
+        timeout-minutes: 3
+        run: python tools/essai_theme.py
+
+      - name: Fermetures répétées (vidéo, musique, onglets)
+        timeout-minutes: 5
+        run: python tools/essai_fermeture.py 48
+
+      - name: Captures d'écran sous macOS
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python tools/captures.py captures
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-mac-${{ matrix.puce }}
+          path: captures/*.png
+          if-no-files-found: ignore
+
+      - name: Construire l'application
+        env:
+          TRIFICHIERS_ESSAI: "1"
+        run: |
+          pyinstaller --noconfirm --clean TriFichiers.spec
+          test "$(uname -m)" = "${{ matrix.puce }}"
+          installer/mac.sh
+
+      - name: Essai réel (démarrage et mises à jour)
+        timeout-minutes: 10
+        run: python tools/essai_unix.py "dist/Tri Fichiers.app" "dist/essai/TriFichiers-mac-${{ matrix.puce }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: publication-mac-${{ matrix.puce }}
+          path: |
+            dist/TriFichiers-mac-*.dmg
+            dist/TriFichiers-mac-*.zip
+          if-no-files-found: error
+
+  # Une « Release » est publiée automatiquement quand le numéro de version change sur la branche
+  # principale : c'est là que les programmes installés vont chercher leurs mises à jour. Tous les
+  # systèmes sont publiés ensemble, et seulement si tous les essais ont réussi.
+  publier:
+    needs: [windows, linux, mac]
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: publication-*
+          path: dist
+          merge-multiple: true
+
       - name: Publier la nouvelle version
-        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION=$(python -c "import trifichiers; print(trifichiers.__version__)")
+          VERSION=$(python3 -c "import trifichiers; print(trifichiers.__version__)")
           if gh release view "v$VERSION" > /dev/null 2>&1; then
             echo "La version $VERSION est déjà publiée."
-          else
-            (cd dist && sha256sum TriFichiers.exe | cut -d' ' -f1 > TriFichiers.exe.sha256)
-            gh release create "v$VERSION" dist/TriFichiers.exe dist/TriFichiers.exe.sha256 \
-              --title "Tri Fichiers $VERSION" --target "$GITHUB_SHA" --generate-notes
+            exit 0
           fi
+          cd dist
+          FILES="TriFichiers-Installation.exe TriFichiers.exe TriFichiers-installe.zip
+            TriFichiers-mac-arm64.dmg TriFichiers-mac-x86_64.dmg TriFichiers-mac-arm64.zip TriFichiers-mac-x86_64.zip
+            TriFichiers-linux-x86_64.AppImage"
+          for f in $FILES; do sha256sum "$f" | cut -d' ' -f1 > "$f.sha256"; done
+          # La note de version, reprise par l'onglet « Quoi de neuf ? » du programme
+          python3 ../tools/note_de_version.py "$VERSION" > ../note.md
+          gh release create "v$VERSION" $FILES $(printf '%s.sha256 ' $FILES) \
+            --title "Tri Fichiers $VERSION" --target "$GITHUB_SHA" --notes-file ../note.md
+
+  # Le site est mis en ligne après la publication : ses liens désignent la dernière version.
+  site:
+    needs: publier
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

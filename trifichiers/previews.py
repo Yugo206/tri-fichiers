@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import io
 import os
 import re
 import zipfile
@@ -26,6 +27,8 @@ except Exception:  # pragma: no cover
     pass
 
 MAX_IMAGE_SIDE = 2400
+ANIMATED_FORMATS = {"GIF", "PNG", "WEBP"}  # pas TIFF : ses images sont des pages
+MAX_ANIMATION_BYTES = 100 * 1024 * 1024  # au-delà, seule la première image est montrée
 TEXT_PREVIEW_BYTES = 64 * 1024
 TEXT_PREVIEW_CHARS = 20_000
 
@@ -44,6 +47,29 @@ TYPE_NAMES = {
 }
 
 
+class Animation:
+    """Images successives d'un GIF (ou PNG, WebP animé), décodées à la demande.
+
+    Le fichier est lu en mémoire : il ne reste pas ouvert, on peut donc le supprimer pendant l'animation.
+    """
+
+    def __init__(self, data: bytes, size: tuple[int, int]) -> None:
+        self._image = Image.open(io.BytesIO(data))
+        self._size = size
+        self.count = self._image.n_frames
+
+    def frame(self, index: int):
+        """(image, durée d'affichage en millisecondes)"""
+        self._image.seek(index % self.count)
+        self._image.load()
+        duration = float(self._image.info.get("duration") or 0)
+        image = _prepare_image(self._image.copy())
+        if image.size != self._size:
+            image = image.resize(self._size)
+        # comme les navigateurs : une durée absente ou minuscule vaut 100 ms
+        return image, int(duration) if duration > 10 else 100
+
+
 @dataclass
 class Preview:
     kind: str  # "image" | "text" | "info"
@@ -52,6 +78,8 @@ class Preview:
     details: list[tuple[str, str]] = field(default_factory=list)
     message: str = ""  # texte affiché quand il n'y a pas d'aperçu
     playable_audio: bool = False
+    animated: bool = False
+    animation: Animation | None = None
     warnings: list[str] = field(default_factory=list)  # ex. « Photo floue ? »
 
 
@@ -161,6 +189,7 @@ def image_preview(item: FileItem) -> Preview:
     with Image.open(item.path) as img:
         width, height = img.size
         frames = getattr(img, "n_frames", 1)
+        animated = frames > 1 and img.format in ANIMATED_FORMATS
         exif_lines = []
         try:
             exif = img.getexif()
@@ -183,11 +212,16 @@ def image_preview(item: FileItem) -> Preview:
         img.load()
         prepared = _prepare_image(img)
     details.insert(1, ("Dimensions", f"{width} × {height} pixels"))
-    if frames > 1:
+    animation = None
+    if animated:
         details.insert(2, ("Animation", f"{frames} images"))
+        if os.path.getsize(item.path) <= MAX_ANIMATION_BYTES:
+            with open(item.path, "rb") as fh:
+                animation = Animation(fh.read(), prepared.size)
     details[2:2] = exif_lines
     warnings = photo_warnings(prepared) if frames == 1 else []
-    return Preview("image", image=prepared, details=details, warnings=warnings)
+    return Preview("image", image=prepared, details=details, warnings=warnings,
+                   animated=animated, animation=animation)
 
 
 # ---------------------------------------------------------------------------

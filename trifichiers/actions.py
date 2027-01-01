@@ -4,6 +4,8 @@ Sous Windows, la mise à la corbeille passe par SHFileOperationW (comme l'Explor
 Pour pouvoir annuler (Ctrl+Z), on retrouve ensuite le fichier dans le dossier
 caché « $Recycle.Bin » du lecteur : chaque élément y est stocké sous la forme
 d'une paire $R…(le contenu) / $I…(les métadonnées dont le chemin d'origine).
+
+macOS : corbeille du Finder (NSFileManager). Linux : corbeille au format freedesktop.
 """
 
 from __future__ import annotations
@@ -18,8 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .scanner import norm
-
-IS_WINDOWS = sys.platform == "win32"
+from .system import IS_MAC, IS_WINDOWS
 
 TRASH_FOLDER_NAME = "_A_supprimer"
 
@@ -425,18 +426,84 @@ if IS_WINDOWS:  # pragma: no cover - testé sur la CI Windows
         return dest
 
 else:
-    # Hors Windows (développement / Linux) : corbeille au format freedesktop.
-
     def long_path(path: str) -> str:
         return path
 
-    def has_recycle_bin(path: str) -> bool:
-        return True
-
     def _trash_base() -> Path:
+        if IS_MAC:
+            return Path.home() / ".Trash"
         data_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
         return Path(data_home) / "Trash"
 
+    def has_recycle_bin(path: str) -> bool:
+        """Comme sous Windows : la Corbeille sert pour le disque de l'utilisateur, pas pour une
+        clé USB ou un dossier réseau (déplacer le fichier d'un disque à l'autre serait très long)."""
+        try:
+            base = _trash_base()
+            while not base.exists():
+                base = base.parent
+            return os.lstat(path).st_dev == os.stat(base).st_dev
+        except OSError:
+            return True  # fichier disparu : l'erreur sera expliquée au moment de supprimer
+
+    def restore_from_trash(data_path: str, info_path: str | None, original: str) -> str:
+        try:
+            dest = move_back(data_path, original)
+        except ActionError as exc:
+            if IS_MAC and isinstance(exc.__cause__, PermissionError):
+                raise ActionError(
+                    f"macOS ne me laisse pas reprendre « {os.path.basename(original)} » dans la Corbeille. "
+                    "Ouvre la Corbeille, clic droit sur le fichier, puis « Remettre »."
+                ) from exc
+            raise
+        if info_path:
+            try:
+                os.remove(info_path)
+            except OSError:
+                pass
+        return dest
+
+if IS_MAC:  # pragma: no cover - testé sur la CI macOS
+    import ctypes
+
+    _objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+    ctypes.CDLL("/System/Library/Frameworks/Foundation.framework/Foundation")
+    _objc.objc_getClass.argtypes = _objc.sel_registerName.argtypes = [ctypes.c_char_p]
+    _objc.objc_getClass.restype = _objc.sel_registerName.restype = ctypes.c_void_p
+
+    def _send(target, selector: str, *args, returns=ctypes.c_void_p, takes=()):
+        """[target selector:args…] en Objective-C."""
+        call = ctypes.CFUNCTYPE(returns, ctypes.c_void_p, ctypes.c_void_p, *takes)(("objc_msgSend", _objc))
+        return call(target, _objc.sel_registerName(selector.encode()), *args)
+
+    def _text(nsstring) -> str:
+        raw = _send(nsstring, "UTF8String", returns=ctypes.c_char_p) if nsstring else None
+        return raw.decode("utf-8", "replace") if raw else ""
+
+    def send_to_trash(path: str, owner_hwnd: int = 0) -> tuple[str | None, str | None]:
+        """Met le fichier à la Corbeille du Mac. Renvoie (chemin dans la Corbeille, None)."""
+        path = os.path.abspath(path)
+        if not os.path.lexists(path):
+            raise ActionError(describe_os_error(FileNotFoundError(), path))
+        pointer = ctypes.c_void_p
+        pool = _send(_objc.objc_getClass(b"NSAutoreleasePool"), "new")
+        try:
+            name = _send(_objc.objc_getClass(b"NSString"), "stringWithUTF8String:", os.fsencode(path),
+                         takes=(ctypes.c_char_p,))
+            url = _send(_objc.objc_getClass(b"NSURL"), "fileURLWithPath:", name, takes=(pointer,))
+            manager = _send(_objc.objc_getClass(b"NSFileManager"), "defaultManager")
+            result, error = pointer(), pointer()
+            done = _send(manager, "trashItemAtURL:resultingItemURL:error:", url, ctypes.byref(result),
+                         ctypes.byref(error), returns=ctypes.c_bool,
+                         takes=(pointer, ctypes.POINTER(pointer), ctypes.POINTER(pointer)))
+            if not done:
+                reason = _text(_send(error, "localizedDescription")) if error else ""
+                raise ActionError(f"Impossible de mettre « {os.path.basename(path)} » à la Corbeille. {reason}".strip())
+            return (_text(_send(result, "path")) or None) if result else None, None
+        finally:
+            _send(pool, "drain", returns=None)
+
+elif not IS_WINDOWS:
     def send_to_trash(path: str, owner_hwnd: int = 0) -> tuple[str | None, str | None]:
         path = os.path.abspath(path)
         if not os.path.lexists(path):
@@ -458,12 +525,3 @@ else:
         except OSError as exc:
             raise ActionError(describe_os_error(exc, path)) from exc
         return dest, str(info_path)
-
-    def restore_from_trash(data_path: str, info_path: str | None, original: str) -> str:
-        dest = move_back(data_path, original)
-        if info_path:
-            try:
-                os.remove(info_path)
-            except OSError:
-                pass
-        return dest

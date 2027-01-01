@@ -49,7 +49,7 @@ def test_duplicates_found_by_content(tmp_path):
     big = os.urandom(300_000)
     (d / "a.bin").write_bytes(big)
     (d / "sous" / "a copie.bin").write_bytes(big)
-    (d / "b.bin").write_bytes(big[:-1] + b"X")  # même taille, contenu différent à la fin
+    (d / "b.bin").write_bytes(big[:-1] + bytes([big[-1] ^ 1]))  # même taille, seul le dernier octet change
     (d / "c.txt").write_text("petit", encoding="utf-8")
     (d / "c2.txt").write_text("petit", encoding="utf-8")
     (d / "d.txt").write_text("autre", encoding="utf-8")

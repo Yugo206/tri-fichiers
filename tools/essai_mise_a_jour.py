@@ -142,7 +142,7 @@ def main() -> None:
              "browser_download_url": new.as_uri()}]}), encoding="utf-8")
         env["TRIFICHIERS_UPDATE_URL"] = meta.as_uri()
     if mode == "redemarrage":
-        env["TRIFICHIERS_TEST_RESTART"] = "1"
+        env["TRIFICHIERS_TEST_MAJ"] = "redemarrer"
     before = sha(exe)
 
     def journal() -> str:

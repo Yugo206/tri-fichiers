@@ -97,9 +97,11 @@ class SetupWizard:
     def _step_theme(self) -> None:
         app = self.app
         self._texts("Quel thème préfères-tu ?", "Tout pourra être changé plus tard dans l'onglet « Paramètres ».")
-        self._choice(0, "Sombre", "Reposant pour les yeux, les photos ressortent mieux.",
+        self._choice(0, "Comme l'ordinateur", "Clair ou sombre selon ta machine, et change en même temps qu'elle.",
+                     app.var_theme, "system", self._theme_changed)
+        self._choice(2, "Sombre", "Reposant pour les yeux, les photos ressortent mieux.",
                      app.var_theme, "dark", self._theme_changed)
-        self._choice(2, "Clair", "Plus lisible dans une pièce très éclairée.",
+        self._choice(4, "Clair", "Plus lisible dans une pièce très éclairée.",
                      app.var_theme, "light", self._theme_changed)
 
     def _theme_changed(self) -> None:

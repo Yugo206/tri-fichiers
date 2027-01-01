@@ -101,6 +101,8 @@ def _resave_rotated(path: str, degrees_cw: int) -> None:
     folder = os.path.dirname(path)
     ext = os.path.splitext(path)[1].lower()
     with Image.open(path) as img:
+        if ext == ".png" and getattr(img, "n_frames", 1) > 1:
+            raise ActionError("Une image animée ne peut pas être pivotée : elle perdrait son animation.")
         img.load()
         options: dict = {}
         icc = img.info.get("icc_profile")

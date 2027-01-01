@@ -18,6 +18,7 @@ from PIL import Image, ImageTk
 
 from . import APP_NAME, __version__
 from .actions import TRASH_FOLDER_NAME, ActionError, check_file_name
+from .appearance import ThemeWatcher
 from .duplicates import Cancelled, DuplicateIndex, find_duplicate_groups
 from .imageedit import can_rotate_file, rotate_file
 from .logsetup import log_path, setup_logging
@@ -25,16 +26,19 @@ from .media import MediaController
 from .onboarding import SetupWizard
 from .previews import Preview, build_preview, format_duration
 from .progress import PROGRESS_FILENAME, ProgressStore
-from .scanner import CATEGORY_LABELS, FileItem, human_size, norm, scan_folder
+from .scanner import FileItem, human_size, norm, scan_folder
 from .session import FOLDER_TRASH, KEEP_MOVE, MOVE, PERMANENT, RENAME, SKIP, TRASH, SortSession
 from .settings import (CATEGORY_KEYS, MAX_FAVORITES, ORGANIZE_MODES, SORT_ORDERS, candidate_paths,
                        load_settings, save_settings)
-from .updater import Updater, fetch_latest, is_newer
-from .widgets import FONT_FAMILY, PALETTES, RoundButton, ScrollableFrame, SeekBar
+from .installation import add_to_linux_menu, mac_app_misplaced, register_running, uses_user_folder
+from .news import NewsTab
+from .settings_tab import SettingsTab
+from .system import IS_MAC, IS_WINDOWS, MOD, MOD_EVENT, clean_env
+from .updater import UpdateInfo, create_updater, fetch_latest, is_newer
+from .widgets import FONT_FAMILY, HIDDEN_SCROLLBAR, PALETTES, Banner, RoundButton, SeekBar, capitalized, pt, short_path
 
 log = logging.getLogger("trifichiers")
 
-IS_WINDOWS = sys.platform == "win32"
 PREFETCH_COUNT = 3
 KEY_GUARD_SECONDS = 0.12
 MEDIA_TICK_MS = 30
@@ -42,6 +46,7 @@ ZOOM_STEP = 1.25
 MAX_PIXEL_ZOOM = 4.0  # agrandissement maximal par rapport aux pixels de l'aperçu
 
 TYPE_NAMES = {"image": "Image", "video": "Vidéo", "audio": "Audio", "document": "Document", "other": "Fichier"}
+UPDATE_CHECK_MS = 4 * 3600 * 1000
 CATEGORY_GLYPHS = {"image": "▣", "video": "▶", "audio": "♪", "document": "≣", "other": "◆"}
 
 
@@ -53,19 +58,19 @@ def resource_path(relative: str) -> str:
 def open_with_default_app(path: str) -> None:
     if IS_WINDOWS:
         os.startfile(path)  # type: ignore[attr-defined]
-    elif sys.platform == "darwin":
+    elif IS_MAC:
         subprocess.Popen(["open", path])
     else:
-        subprocess.Popen(["xdg-open", path])
+        subprocess.Popen(["xdg-open", path], env=clean_env())
 
 
 def show_in_file_manager(path: str) -> None:
     if IS_WINDOWS:
         subprocess.Popen(f'explorer /select,"{os.path.normpath(path)}"')
-    elif sys.platform == "darwin":
+    elif IS_MAC:
         subprocess.Popen(["open", "-R", path])
     else:
-        subprocess.Popen(["xdg-open", os.path.dirname(path)])
+        subprocess.Popen(["xdg-open", os.path.dirname(path)], env=clean_env())
 
 
 def plural(n: int, word: str, plural_word: str | None = None) -> str:
@@ -73,24 +78,24 @@ def plural(n: int, word: str, plural_word: str | None = None) -> str:
     return f"{n} {word if n <= 1 else (plural_word or word + 's')}"
 
 
-def short_path(path: str, limit: int = 60) -> str:
-    return path if len(path) <= limit else "…" + path[-(limit - 1):]
-
-
 class TriFichiersApp:
     def __init__(self, root: tk.Tk, initial_folder: str | None = None, *, check_updates: bool = True) -> None:
         self.root = root
         setup_logging()
-        log.info("démarrage de %s %s (%s)", APP_NAME, __version__, getattr(sys, "_MEIPASS", "code source"))
+        log.info("démarrage de %s %s %s (%s)", APP_NAME, __version__, "installé" if uses_user_folder() else "portable",
+                 getattr(sys, "_MEIPASS", "code source"))
+        register_running()
         self.settings = load_settings()
         self.media = MediaController()
-        self.updater = Updater()
+        self.updater = create_updater()
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="apercu")
         self.session: SortSession | None = None
         self.preview_cache: dict[tuple[str, float], Future] = {}
         self.current_preview: Preview | None = None
         self.current_item: FileItem | None = None
-        self.palette = PALETTES[self.settings.theme]
+        self.theme_watcher = ThemeWatcher(root, self._on_system_theme)
+        self.theme = self._choose_theme()  # « dark » ou « light »
+        self.palette = PALETTES[self.theme]
         self._photo = None
         self._fitted_size = None
         self._display_token = 0
@@ -104,13 +109,19 @@ class TriFichiersApp:
         self._scan_future: Future | None = None
         self._banners: dict[str, tuple] = {}
         self._last_error_time = 0.0
-        self._update_state = ""
+        self._update_state = ""  # "", "checking", "available", "downloading", "ready"
+        self._update_info: UpdateInfo | None = None
+        self._update_wanted = False  # « Mettre à jour maintenant » : redémarrer dès que possible
+        self._update_bar_closed = False
+        self._open_later = None  # dossier à ouvrir quand on quitte « Quoi de neuf ? »
         # zoom / rotation de la photo affichée
         self._rotation = 0
         self._zoom = 1.0
         self._view_center: tuple[float, float] | None = None
         self._drag_from: tuple[int, int, float, float] | None = None
         self._rotated_cache: tuple | None = None
+        self._anim_image = None  # image en cours d'un GIF animé
+        self._anim_paused = False
         # doublons
         self.duplicates = DuplicateIndex()
         self._dup_cancel: threading.Event | None = None
@@ -121,21 +132,37 @@ class TriFichiersApp:
         root.minsize(900, 600)
         root.report_callback_exception = self._on_tk_error
         self._set_icon()
+        # à chaque changement de thème, sv_ttk impose sa couleur à tous les textes déjà créés
+        root.bind("<<ThemeChanged>>", lambda e: root.after_idle(self._restore_text_colors) if e.widget is root else None)
         self._apply_ttk_theme()
         self._build_ui()
         self.apply_theme()
         self._bind_keys()
         self._restore_geometry()
         root.protocol("WM_DELETE_WINDOW", self.on_close)
+        if IS_MAC:
+            root.createcommand("::tk::mac::Quit", self.on_close)  # Cmd+Q
+            root.createcommand("::tk::mac::OpenDocument", self._on_mac_open)  # dossier glissé sur l'icône
         self.refresh()
         self.wizard: SetupWizard | None = None
         open_initial = (lambda: self.open_folder(initial_folder)) if initial_folder else None
+        news_shown = self._announce_new_version()
         if not self.settings.setup_done:
             self.wizard = SetupWizard(self, on_done=open_initial)
+        elif open_initial and news_shown:
+            self._open_later = open_initial
         elif open_initial:
             root.after(100, open_initial)
         if check_updates:
             root.after(1500, self._start_update_check)
+        if mac_app_misplaced():
+            self.show_banner("applications", "Glisse Tri Fichiers dans le dossier Applications : sans cela, "
+                                             "il ne peut pas se mettre à jour.")
+
+    def _on_mac_open(self, *paths) -> None:
+        folder = next((p for p in paths if os.path.isdir(p)), None)
+        if folder and self.wizard is None:
+            self.open_folder(folder)
 
     # ------------------------------------------------------------ erreurs --
     def _on_tk_error(self, exc_type, exc, tb) -> None:
@@ -160,22 +187,34 @@ class TriFichiersApp:
     def _set_icon(self) -> None:
         try:
             if IS_WINDOWS:
-                self.root.iconbitmap(default=resource_path(os.path.join("assets", "icon.ico")))
-            else:
+                icon = resource_path(os.path.join("assets", "icon.ico"))
+                self.root.iconbitmap(default=icon)  # les fenêtres à venir
+                self.root.iconbitmap(icon)  # celle-ci, déjà créée
+            elif not IS_MAC:  # sur Mac, l'icône vient de l'application elle-même
                 self._icon_img = tk.PhotoImage(file=resource_path(os.path.join("assets", "icon.png")))
                 self.root.iconphoto(True, self._icon_img)
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("icône de la fenêtre : %s", exc)
 
     def _build_ui(self) -> None:
+        self.update_bar = Banner(self.root, self._dismiss_update_bar)  # visible depuis tous les onglets
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill="both", expand=True, padx=10, pady=(8, 10))
         self.tab_sort = ttk.Frame(self.notebook, padding=(14, 12, 14, 8))
-        self.tab_settings = ScrollableFrame(self.notebook, padding=(10, 8, 0, 0))
+        self.tab_settings = SettingsTab(self.notebook, self)
         self.notebook.add(self.tab_sort, text="   Tri   ")
+        self.tab_news = NewsTab(self.notebook, on_close=lambda: self.notebook.select(self.tab_sort),
+                                on_update=self.update_now, open_url=open_with_default_app)
         self.notebook.add(self.tab_settings, text="   Paramètres   ")
+        self.notebook.add(self.tab_news, text="   Quoi de neuf ?   ")
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+        # Un clic sur un onglet lui donnerait le clavier : ← et → changeraient d'onglet au lieu de trier.
+        self.notebook.configure(takefocus=False)
+        self.notebook.bind("<FocusIn>", lambda e: self.root.focus_set())
+        for key in ("<Left>", "<Right>"):
+            self.root.unbind_class("TNotebook", key)
         self._build_sort_tab()
-        self._build_settings_tab(self.tab_settings.inner)
+        self._rebuild_move_menu()
 
     def _build_sort_tab(self) -> None:
         tab = self.tab_sort
@@ -198,14 +237,7 @@ class TriFichiersApp:
         self.progressbar.grid(row=1, column=2, sticky="e", pady=(4, 0))
 
         # --- bandeau d'information (mise à jour, reprise…)
-        self.banner = tk.Frame(tab, bd=0, highlightthickness=0)
-        self.banner_label = tk.Label(self.banner, text="", anchor="w", justify="left", font=(FONT_FAMILY, 10))
-        self.banner_label.pack(side="left", padx=(12, 8), pady=7)
-        self.banner_close = tk.Label(self.banner, text="✕", cursor="hand2", font=(FONT_FAMILY, 10))
-        self.banner_close.pack(side="right", padx=(4, 10))
-        self.banner_close.bind("<Button-1>", lambda e: self._close_banner())
-        self.banner_buttons = tk.Frame(self.banner, bd=0)
-        self.banner_buttons.pack(side="right")
+        self.banner = Banner(tab, self._close_banner)
 
         # --- zone centrale : aperçu + informations
         middle = ttk.Frame(tab)
@@ -232,7 +264,7 @@ class TriFichiersApp:
         self.text_frame.columnconfigure(0, weight=1)
         self.text_frame.rowconfigure(0, weight=1)
         self.text = tk.Text(self.text_frame, wrap="word", relief="flat", bd=0, padx=18, pady=14,
-                            font=(FONT_FAMILY, 11), state="disabled", takefocus=False)
+                            font=(FONT_FAMILY, pt(11)), state="disabled", takefocus=False)
         self.text.grid(row=0, column=0, sticky="nsew")
         text_scroll = ttk.Scrollbar(self.text_frame, orient="vertical", command=self.text.yview)
         text_scroll.grid(row=0, column=1, sticky="ns")
@@ -293,7 +325,7 @@ class TriFichiersApp:
         bottom.grid(row=3, column=0, sticky="ew", pady=(14, 0))
         bottom.columnconfigure(0, weight=1, uniform="cote")
         bottom.columnconfigure(2, weight=1, uniform="cote")
-        self.btn_undo = RoundButton(bottom, "Annuler", "Ctrl+Z", command=self.do_undo, width=118,
+        self.btn_undo = RoundButton(bottom, "Annuler", f"{MOD}+Z", command=self.do_undo, width=118,
                                     height=58, font_size=10)
         self.btn_undo.grid(row=0, column=0, sticky="w")
         actions = ttk.Frame(bottom)
@@ -318,184 +350,22 @@ class TriFichiersApp:
         self.move_menu = tk.Menu(self.root, tearoff=0)
 
     # ---------------------------------------------------- onglet réglages --
-    def _section(self, parent, row: int, col: int, title: str) -> ttk.Frame:
-        box = ttk.Frame(self._settings_columns[col])
-        box.grid(row=row, column=0, sticky="new", pady=(0, 24))
-        box.columnconfigure(0, weight=1)
-        ttk.Label(box, text=title, style="Section.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 8))
-        body = ttk.Frame(box)
-        body.grid(row=1, column=0, sticky="ew", padx=(2, 0))
-        body.columnconfigure(0, weight=1)
-        return body
-
-    def _build_settings_tab(self, tab) -> None:
-        s = self.settings
-        tab.columnconfigure(0, weight=1, uniform="col")
-        tab.columnconfigure(1, weight=1, uniform="col")
-        self._settings_columns = []
-        for col in (0, 1):
-            frame = ttk.Frame(tab)
-            frame.grid(row=0, column=col, sticky="new", padx=(0, 28) if col == 0 else (0, 0))
-            frame.columnconfigure(0, weight=1)
-            self._settings_columns.append(frame)
-
-        self.var_keep_action = tk.StringVar(value=s.keep_action)
-        self.var_keep_folder = tk.StringVar(value=s.keep_folder)
-        self.var_organize = tk.StringVar(value=ORGANIZE_MODES[s.organize_by])
-        self.var_confirm = tk.BooleanVar(value=s.confirm_delete)
-        self.var_no_trash = tk.StringVar(value=s.no_trash_action)
-        self.var_subfolders = tk.BooleanVar(value=s.include_subfolders)
-        self.var_hidden = tk.BooleanVar(value=s.include_hidden)
-        self.var_group = tk.BooleanVar(value=s.group_by_type)
-        self.var_categories = {c: tk.BooleanVar(value=c in s.categories) for c in CATEGORY_KEYS}
-        self.var_sort = tk.StringVar(value=SORT_ORDERS[s.sort_order])
-        self.var_autoplay = tk.BooleanVar(value=s.autoplay)
-        self.var_start_muted = tk.BooleanVar(value=s.muted)
-        self.var_theme = tk.StringVar(value=s.theme)
-        self.var_auto_update = tk.BooleanVar(value=s.auto_update)
-        self.var_duplicates = tk.BooleanVar(value=s.detect_duplicates)
-        self.var_bad_photos = tk.BooleanVar(value=s.detect_bad_photos)
-
-        # ---- colonne gauche
-        files = self._section(tab, 0, 0, "Fichiers à trier")
-        ttk.Checkbutton(files, text="Inclure les sous-dossiers", variable=self.var_subfolders,
-                        command=self.on_filters_changed).grid(row=0, column=0, sticky="w", pady=2)
-        ttk.Checkbutton(files, text="Inclure les fichiers cachés", variable=self.var_hidden,
-                        command=self.on_filters_changed).grid(row=1, column=0, sticky="w", pady=2)
-        ttk.Label(files, text="Types de fichiers, dans l'ordre où ils sont proposés :",
-                  style="Muted.TLabel").grid(row=2, column=0, sticky="w", pady=(12, 4))
-        self.order_frame = ttk.Frame(files)
-        self.order_frame.grid(row=3, column=0, sticky="ew")
-        self._build_order_rows()
-        ttk.Checkbutton(files, text="Regrouper par type (sinon tout est mélangé)", variable=self.var_group,
-                        command=self.on_filters_changed).grid(row=4, column=0, sticky="w", pady=(8, 2))
-        sort_row = ttk.Frame(files)
-        sort_row.grid(row=5, column=0, sticky="w", pady=(8, 0))
-        ttk.Label(sort_row, text="Ordre :").grid(row=0, column=0, padx=(0, 10))
-        sort_box = ttk.Combobox(sort_row, textvariable=self.var_sort, values=list(SORT_ORDERS.values()),
-                                state="readonly", width=30)
-        sort_box.grid(row=0, column=1)
-        sort_box.bind("<<ComboboxSelected>>", lambda e: self.on_filters_changed())
-
-        play = self._section(tab, 1, 0, "Vidéos et musiques")
-        ttk.Checkbutton(play, text="Lancer la lecture automatiquement", variable=self.var_autoplay,
-                        command=self.on_settings_changed).grid(row=0, column=0, sticky="w", pady=2)
-        ttk.Checkbutton(play, text="Son coupé par défaut", variable=self.var_start_muted,
-                        command=self.on_mute_setting_changed).grid(row=1, column=0, sticky="w", pady=2)
-
-        helpers = self._section(tab, 2, 0, "Aide au tri")
-        ttk.Checkbutton(helpers, text="Signaler les doublons (fichiers identiques)", variable=self.var_duplicates,
-                        command=self.on_duplicates_setting_changed).grid(row=0, column=0, sticky="w", pady=2)
-        ttk.Checkbutton(helpers, text="Signaler les photos floues ou très sombres", variable=self.var_bad_photos,
-                        command=self.on_bad_photos_setting_changed).grid(row=1, column=0, sticky="w", pady=2)
-
-        look = self._section(tab, 3, 0, "Apparence")
-        ttk.Radiobutton(look, text="Sombre", value="dark", variable=self.var_theme,
-                        command=self.on_theme_changed).grid(row=0, column=0, sticky="w", pady=2)
-        ttk.Radiobutton(look, text="Clair", value="light", variable=self.var_theme,
-                        command=self.on_theme_changed).grid(row=1, column=0, sticky="w", pady=2)
-        ttk.Button(look, text="Refaire la configuration de départ", command=self.start_wizard).grid(
-            row=2, column=0, sticky="w", pady=(10, 0))
-
-        # ---- colonne droite
-        keep = self._section(tab, 0, 1, "Bouton « Garder »")
-        ttk.Radiobutton(keep, text="Laisser le fichier à sa place", value="stay", variable=self.var_keep_action,
-                        command=self.on_settings_changed).grid(row=0, column=0, sticky="w", pady=2)
-        ttk.Radiobutton(keep, text="Le déplacer dans ce dossier :", value="move", variable=self.var_keep_action,
-                        command=self.on_settings_changed).grid(row=1, column=0, sticky="w", pady=2)
-        folder_row = ttk.Frame(keep)
-        folder_row.grid(row=2, column=0, sticky="ew", pady=(4, 0), padx=(28, 0))
-        folder_row.columnconfigure(0, weight=1)
-        ttk.Entry(folder_row, textvariable=self.var_keep_folder, state="readonly").grid(row=0, column=0, sticky="ew")
-        ttk.Button(folder_row, text="Choisir…", command=self.choose_keep_folder).grid(row=0, column=1, padx=(8, 0))
-
-        move = self._section(tab, 1, 1, "Bouton « Ranger » : dossiers favoris")
-        self.favorites_frame = ttk.Frame(move)
-        self.favorites_frame.grid(row=0, column=0, sticky="ew")
-        self.favorites_frame.columnconfigure(1, weight=1)
-        ttk.Button(move, text="Ajouter un dossier…", command=self.add_favorite).grid(
-            row=1, column=0, sticky="w", pady=(8, 0))
-        ttk.Label(move, text="Classer automatiquement dans des sous-dossiers\n(pour « Ranger » et « Garder et déplacer ») :",
-                  style="Muted.TLabel", justify="left").grid(row=2, column=0, sticky="w", pady=(14, 4))
-        organize_box = ttk.Combobox(move, textvariable=self.var_organize, values=list(ORGANIZE_MODES.values()),
-                                    state="readonly", width=40)
-        organize_box.grid(row=3, column=0, sticky="w")
-        organize_box.bind("<<ComboboxSelected>>", lambda e: self.on_settings_changed())
-        self._build_favorite_rows()
-
-        delete = self._section(tab, 2, 1, "Bouton « Supprimer »")
-        ttk.Label(delete, text="Les fichiers vont dans la Corbeille Windows (récupérables).",
-                  style="Muted.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Checkbutton(delete, text="Demander confirmation à chaque fois", variable=self.var_confirm,
-                        command=self.on_settings_changed).grid(row=1, column=0, sticky="w", pady=(8, 2))
-        ttk.Label(delete, text="Clé USB ou lecteur réseau (pas de Corbeille) :").grid(
-            row=2, column=0, sticky="w", pady=(10, 2))
-        ttk.Radiobutton(delete, text=f"Mettre de côté dans « {TRASH_FOLDER_NAME} » (conseillé)",
-                        value="folder", variable=self.var_no_trash, command=self.on_settings_changed).grid(
-            row=3, column=0, sticky="w", pady=2)
-        ttk.Radiobutton(delete, text="Supprimer définitivement", value="permanent", variable=self.var_no_trash,
-                        command=self.on_settings_changed).grid(row=4, column=0, sticky="w", pady=2)
-
-        about = self._section(tab, 3, 1, "Mises à jour")
-        ttk.Checkbutton(about, text="Mettre à jour automatiquement", variable=self.var_auto_update,
-                        command=self.on_settings_changed).grid(row=0, column=0, sticky="w", pady=2)
-        row = ttk.Frame(about)
-        row.grid(row=1, column=0, sticky="w", pady=(8, 0))
-        ttk.Button(row, text="Vérifier maintenant", command=lambda: self._start_update_check(manual=True)).grid(
-            row=0, column=0)
-        ttk.Button(row, text="Ouvrir le journal", command=self.open_log).grid(row=0, column=1, padx=(8, 0))
-        self.version_label = ttk.Label(about, text=f"Version {__version__}", style="Muted.TLabel")
-        self.version_label.grid(row=2, column=0, sticky="w", pady=(8, 0))
-
-        ttk.Label(tab, text="Les réglages sont enregistrés automatiquement.", style="Small.TLabel").grid(
-            row=1, column=0, columnspan=2, sticky="w")
-
-    def _build_order_rows(self) -> None:
-        for child in self.order_frame.winfo_children():
-            child.destroy()
-        order = self.settings.category_order
-        for i, key in enumerate(order):
-            ttk.Label(self.order_frame, text=f"{i + 1}.", style="Muted.TLabel", width=3).grid(row=i, column=0)
-            ttk.Checkbutton(self.order_frame, text=CATEGORY_LABELS[key], variable=self.var_categories[key],
-                            command=self.on_filters_changed).grid(row=i, column=1, sticky="w", pady=1)
-            up = ttk.Button(self.order_frame, text="▲", width=3, command=lambda k=key: self.move_category(k, -1))
-            down = ttk.Button(self.order_frame, text="▼", width=3, command=lambda k=key: self.move_category(k, 1))
-            up.grid(row=i, column=2, padx=(16, 2), pady=1)
-            down.grid(row=i, column=3, pady=1)
-            if i == 0:
-                up.state(["disabled"])
-            if i == len(order) - 1:
-                down.state(["disabled"])
-        self.order_frame.columnconfigure(1, minsize=170)
-
     def move_category(self, key: str, delta: int) -> None:
         order = self.settings.category_order
         i = order.index(key)
         j = i + delta
         if 0 <= j < len(order):
             order[i], order[j] = order[j], order[i]
-            self._build_order_rows()
+            self.tab_settings.build_order_rows()
             self.on_filters_changed()
 
     def _build_favorite_rows(self) -> None:
-        for child in self.favorites_frame.winfo_children():
-            child.destroy()
-        favorites = self.settings.favorite_folders
-        if not favorites:
-            ttk.Label(self.favorites_frame, text="Aucun dossier pour l'instant. Ajoute les dossiers où tu ranges\n"
-                                                 "souvent tes fichiers (ex. « Vacances », « Papiers »).",
-                      style="Muted.TLabel", justify="left").grid(row=0, column=0, columnspan=3, sticky="w")
-        for i, folder in enumerate(favorites):
-            ttk.Label(self.favorites_frame, text=f"{i + 1}", style="Strong.TLabel", width=2).grid(
-                row=i, column=0, sticky="w", pady=2)
-            ttk.Label(self.favorites_frame, text=short_path(folder, 46)).grid(row=i, column=1, sticky="w", pady=2)
-            ttk.Button(self.favorites_frame, text="Retirer", width=7,
-                       command=lambda f=folder: self.remove_favorite(f)).grid(row=i, column=2, padx=(8, 0), pady=2)
+        self.tab_settings.build_favorite_rows()
         self._rebuild_move_menu()
 
     # -------------------------------------------------------------- thème --
     def _apply_ttk_theme(self) -> None:
-        theme = self.settings.theme
+        theme = self.theme
         style = ttk.Style(self.root)
         try:
             import sv_ttk
@@ -504,39 +374,63 @@ class TriFichiersApp:
         except Exception:
             style.theme_use("clam")
             style.configure("Accent.TButton")
+        style.layout(HIDDEN_SCROLLBAR, [])
         p = PALETTES[theme]
         style.configure("Muted.TLabel", foreground=p["muted"])
-        style.configure("Small.TLabel", foreground=p["muted"], font=(FONT_FAMILY, 9))
+        style.configure("Small.TLabel", foreground=p["muted"], font=(FONT_FAMILY, pt(9)))
         style.configure("Warning.TLabel", foreground=p["delete"])
-        style.configure("BadgeDelete.TLabel", foreground=p["delete"], font=(FONT_FAMILY, 10, "bold"))
-        style.configure("BadgeMove.TLabel", foreground=p["move"], font=(FONT_FAMILY, 10, "bold"))
-        style.configure("Link.TLabel", foreground=p["fill"], font=(FONT_FAMILY, 9, "underline"))
-        style.configure("Title.TLabel", font=(FONT_FAMILY, 14, "bold"))
-        style.configure("Heading.TLabel", font=(FONT_FAMILY, 12, "bold"))
-        style.configure("Section.TLabel", font=(FONT_FAMILY, 12, "bold"))
-        style.configure("Strong.TLabel", font=(FONT_FAMILY, 10, "bold"))
-        style.configure("Big.TLabel", font=(FONT_FAMILY, 22, "bold"))
-        style.configure("Glyph.TLabel", font=(FONT_FAMILY, 54), foreground=p["faint"])
-        style.configure("Body.TLabel", font=(FONT_FAMILY, 11), foreground=p["muted"])
+        style.configure("BadgeDelete.TLabel", foreground=p["delete"], font=(FONT_FAMILY, pt(10), "bold"))
+        style.configure("BadgeMove.TLabel", foreground=p["move"], font=(FONT_FAMILY, pt(10), "bold"))
+        style.configure("Link.TLabel", foreground=p["fill"], font=(FONT_FAMILY, pt(9), "underline"))
+        style.configure("Title.TLabel", font=(FONT_FAMILY, pt(14), "bold"))
+        style.configure("Heading.TLabel", font=(FONT_FAMILY, pt(12), "bold"))
+        style.configure("PageTitle.TLabel", font=(FONT_FAMILY, pt(18), "bold"))
+        for name, color in (("New", "move"), ("Better", "keep"), ("Fixed", "fixed")):  # onglet « Quoi de neuf ? »
+            style.configure(f"{name}.TLabel", foreground=p[color], font=(FONT_FAMILY, pt(11), "bold"))
+        style.configure("Strong.TLabel", font=(FONT_FAMILY, pt(10), "bold"))
+        style.configure("Big.TLabel", font=(FONT_FAMILY, pt(22), "bold"))
+        style.configure("Glyph.TLabel", font=(FONT_FAMILY, pt(54)), foreground=p["faint"])
+        style.configure("Body.TLabel", font=(FONT_FAMILY, pt(11)), foreground=p["muted"])
         self.root.configure(bg=p["bg"])
+
+    def _restore_text_colors(self) -> None:
+        """Rend à chaque texte la couleur de son style (gris, rouge…)."""
+        todo = [self.root]
+        while todo:
+            widget = todo.pop()
+            todo.extend(widget.winfo_children())
+            if widget.winfo_class() == "TLabel" and str(widget.cget("foreground")):
+                widget.configure(foreground="")
+
+    def _choose_theme(self) -> str:
+        if self.settings.theme == "system":
+            return self.theme_watcher.start()
+        self.theme_watcher.stop()
+        return self.settings.theme
+
+    def _on_system_theme(self, theme: str) -> None:
+        """L'ordinateur vient de changer de thème : on suit, sans toucher au fichier affiché ni à la lecture."""
+        log.info("thème de l'ordinateur : %s", theme)
+        self.theme = theme
+        self.apply_theme()
+        if getattr(self, "rename_window", None) is not None and self.rename_window.winfo_exists():
+            self.rename_window.configure(bg=self.palette["bg"])
 
     def apply_theme(self) -> None:
         self._apply_ttk_theme()
-        p = self.palette = PALETTES[self.settings.theme]
+        p = self.palette = PALETTES[self.theme]
         self.canvas.configure(bg=p["bg"])
         self.text.configure(bg=p["text_bg"], fg=p["text"], insertbackground=p["text"],
                             selectbackground="#3d6fb4", selectforeground="white")
         for btn in self.round_buttons:
             btn.set_palette(p)
         self.seekbar.set_palette(p)
-        self.tab_settings.set_background(p["bg"])
-        self.banner.configure(bg=p["banner"])
-        self.banner_buttons.configure(bg=p["banner"])
-        self.banner_label.configure(bg=p["banner"], fg=p["text"])
-        self.banner_close.configure(bg=p["banner"], fg=p["muted"])
+        self.tab_settings.set_palette(p)
+        self.tab_news.set_palette(p)
+        self.banner.set_palette(p)
+        self.update_bar.set_palette(p)
         self.move_menu.configure(bg=p["surface"], fg=p["text"], activebackground=p["fill"],
                                  activeforeground="white", bd=0)
-        self._render_banner()
         self._update_controls()
 
     # ---------------------------------------------------------- clavier ----
@@ -548,9 +442,10 @@ class TriFichiersApp:
             "<Down>": self.do_skip,
             "<Up>": self.open_move_menu,
             "<space>": self.toggle_play,
-            "<Control-z>": self.do_undo,
-            "<Control-Z>": self.do_undo,
-            "<BackSpace>": self.do_undo,
+            f"<{MOD_EVENT}-z>": self.do_undo,
+            f"<{MOD_EVENT}-Z>": self.do_undo,
+            # sur Mac, cette touche s'appelle « supprimer »
+            "<BackSpace>": self.do_delete if IS_MAC else self.do_undo,
             "<Return>": self.open_current,
             "<m>": self.toggle_mute,
             "<F2>": self.rename_current,
@@ -570,7 +465,7 @@ class TriFichiersApp:
             bindings[f"<KP_{n}>"] = lambda n=n: self.move_to_favorite(n - 1)
         for sequence, handler in bindings.items():
             self.root.bind_all(sequence, lambda e, h=handler: self._on_shortcut(e, h))
-        self.root.bind_all("<Control-o>", lambda e: self.choose_folder() if self.wizard is None else None)
+        self.root.bind_all(f"<{MOD_EVENT}-o>", lambda e: self.choose_folder() if self.wizard is None else None)
         self.root.bind_all("<KeyRelease>", lambda e: self._keys_down.pop(e.keysym, None))
 
     def start_wizard(self) -> None:
@@ -615,19 +510,11 @@ class TriFichiersApp:
             self._render_banner()
 
     def _render_banner(self) -> None:
-        for child in self.banner_buttons.winfo_children():
-            child.destroy()
         if not self._banners:
             self.banner.grid_remove()
             return
         text, buttons = self._banners[next(reversed(self._banners))]
-        self.banner_label.configure(text=text)
-        p = self.palette
-        for label, command in buttons:
-            lbl = tk.Label(self.banner_buttons, text=label, cursor="hand2", bg=p["banner"], fg=p["fill"],
-                           font=(FONT_FAMILY, 10, "bold"))
-            lbl.pack(side="left", padx=8)
-            lbl.bind("<Button-1>", lambda e, c=command: c())
+        self.banner.fill(text, buttons)
         self.banner.grid(row=1, column=0, sticky="ew", pady=(12, 0))
 
     # ---------------------------------------------------------- dossier ----
@@ -862,7 +749,8 @@ class TriFichiersApp:
                 row=row, column=1, sticky="nw", pady=3)
         self._set_badges(item)
         if item.category == "image":
-            self.hint_label.configure(text="Molette ou + / − : zoom   ·   R : pivoter\nF2 : renommer")
+            pause = "   ·   Espace : pause" if self.current_preview and self.current_preview.animated else ""
+            self.hint_label.configure(text=f"Molette ou + / − : zoom   ·   R : pivoter\nF2 : renommer{pause}")
         else:
             self.hint_label.configure(text="F2 : renommer")
 
@@ -950,7 +838,7 @@ class TriFichiersApp:
             "Choisis un dossier : chaque fichier s'affiche en grand,\n"
             "et tu décides avec les flèches du clavier.\n\n"
             "←  Supprimer      ↓  Passer      ↑  Ranger      →  Garder\n\n"
-            "Ctrl+Z annule le dernier choix. Le tri reprend où tu t'es arrêté.",
+            f"{MOD}+Z annule le dernier choix. Le tri reprend où tu t'es arrêté.",
             buttons,
         )
 
@@ -997,6 +885,7 @@ class TriFichiersApp:
             self._rotation = 0
         self._zoom = 1.0
         self._view_center = None
+        self._anim_image, self._anim_paused = None, False
         self.current_item = item
         self.current_preview = None
         self._display_token += 1
@@ -1061,6 +950,8 @@ class TriFichiersApp:
             self._fitted_size = None
             self._show_only(self.canvas)
             self._draw_image()
+            if preview.animation is not None:
+                self._animate(preview.animation, self._display_token)
         elif preview.kind == "text":
             self.text.configure(state="normal")
             self.text.delete("1.0", "end")
@@ -1071,6 +962,28 @@ class TriFichiersApp:
         else:
             self._show_message(CATEGORY_GLYPHS.get(item.category, "◆"), "", preview.message,
                                [("Ouvrir le fichier", self.open_current, False)])
+
+    # --- GIF et autres images animées ---
+    def _animate(self, animation, token: int, index: int = 0, due: float = 0.0, future: Future | None = None) -> None:
+        """Affiche les images l'une après l'autre ; la suivante est préparée en arrière-plan."""
+        if token != self._display_token:
+            return
+        if future is None:
+            future = self.executor.submit(animation.frame, index)
+        wait = due - time.monotonic()
+        hidden = self.notebook.index("current") != 0
+        if self._anim_paused or hidden or wait > 0 or not future.done():
+            delay = 100 if self._anim_paused or hidden else max(5, int(wait * 1000))
+            self.root.after(delay, lambda: self._animate(animation, token, index, due, future))
+            return
+        try:
+            self._anim_image, duration = future.result()
+        except Exception as exc:  # fichier abîmé : on garde la dernière image lisible
+            log.info("animation interrompue : %s", exc)
+            return
+        self._draw_image(force=True)
+        due = max(due + duration / 1000, time.monotonic())
+        self._animate(animation, token, (index + 1) % animation.count, due)
 
     def _on_canvas_resize(self, _event=None) -> None:
         if self._resize_job:
@@ -1092,14 +1005,15 @@ class TriFichiersApp:
         preview = self.current_preview
         if preview is None or preview.kind != "image" or preview.image is None:
             return None
+        image = self._anim_image or preview.image
         if self._rotation % 360 == 0:
-            return preview.image
-        key = (id(preview.image), self._rotation)
-        if self._rotated_cache is None or self._rotated_cache[0] != key:
+            return image
+        cache = self._rotated_cache
+        if cache is None or cache[0] is not image or cache[1] != self._rotation:
             transpose = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180,
                          270: Image.Transpose.ROTATE_90}[self._rotation % 360]
-            self._rotated_cache = (key, preview.image.transpose(transpose))
-        return self._rotated_cache[1]
+            self._rotated_cache = (image, self._rotation, image.transpose(transpose))
+        return self._rotated_cache[2]
 
     def _draw_image(self, force: bool = False) -> None:
         img = self._display_image()
@@ -1124,8 +1038,8 @@ class TriFichiersApp:
         x0, y0 = (left - cx) * scale + cw / 2, (top - cy) * scale + ch / 2
         self.canvas.create_image(round(x0), round(y0), image=self._photo, anchor="nw")
         label = f"Zoom ×{self._zoom:.1f}".replace(".", ",") + "   ·   0 : taille normale"
-        self.canvas.create_text(15, 15, text=label, anchor="nw", fill="black", font=(FONT_FAMILY, 9, "bold"))
-        self.canvas.create_text(14, 14, text=label, anchor="nw", fill="white", font=(FONT_FAMILY, 9, "bold"))
+        self.canvas.create_text(15, 15, text=label, anchor="nw", fill="black", font=(FONT_FAMILY, pt(9), "bold"))
+        self.canvas.create_text(14, 14, text=label, anchor="nw", fill="white", font=(FONT_FAMILY, pt(9), "bold"))
 
     # -------------------------------------------------- zoom et rotation --
     def _fit_scale(self, img) -> float:
@@ -1203,7 +1117,7 @@ class TriFichiersApp:
         self._rotation = (self._rotation + 90) % 360
         self._zoom, self._view_center = 1.0, None
         self._draw_image(force=True)
-        if not can_rotate_file(item.path):
+        if not self._can_save_rotation(item):
             self.set_status("Rotation affichée seulement : ce format de photo ne peut pas être modifié ici.")
         elif self._rotation:
             self.set_status("Photo pivotée. Elle sera enregistrée ainsi quand tu passeras à la suite "
@@ -1211,10 +1125,14 @@ class TriFichiersApp:
         else:
             self.set_status("Photo remise dans son sens d'origine.")
 
+    def _can_save_rotation(self, item: FileItem) -> bool:
+        animated = self.current_preview is not None and self.current_preview.animated
+        return can_rotate_file(item.path) and not animated  # l'animation serait perdue
+
     def _commit_rotation(self) -> bool:
         """Enregistre dans le fichier la rotation demandée avec R. Renvoie False en cas d'échec."""
         item, rotation = self.current_item, self._rotation % 360
-        if item is None or rotation == 0 or not can_rotate_file(item.path):
+        if item is None or rotation == 0 or not self._can_save_rotation(item):
             self._rotation = 0
             return True
         try:
@@ -1301,6 +1219,8 @@ class TriFichiersApp:
         if self.media.is_open:
             self.media.toggle_pause()
             self._update_media_controls()
+        elif self._anim_image is not None:
+            self._anim_paused = not self._anim_paused
 
     def toggle_mute(self) -> None:
         self.settings.muted = not self.settings.muted
@@ -1579,7 +1499,7 @@ class TriFichiersApp:
             return
         self.preview_cache.pop(old_key, None)
         self._track_path_change(action, False)
-        self.set_status(f"Renommé en « {item.name} ». (Ctrl+Z pour annuler)")
+        self.set_status(f"Renommé en « {item.name} ». ({MOD}+Z pour annuler)")
         self.current_item = None  # force le réaffichage
         self.refresh()
 
@@ -1700,16 +1620,26 @@ class TriFichiersApp:
         except Exception as exc:
             messagebox.showerror(APP_NAME, f"Impossible d'ouvrir le journal :\n{exc}", parent=self.root)
 
+    def add_to_menu(self) -> None:
+        try:
+            add_to_linux_menu(resource_path(os.path.join("assets", "icon.png")))
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"Impossible de l'ajouter au menu :\n{exc}", parent=self.root)
+        else:
+            messagebox.showinfo(APP_NAME, "Tri Fichiers est dans le menu des applications.\n\n"
+                                          "Si tu déplaces le fichier, clique à nouveau sur ce bouton.",
+                                parent=self.root)
+
     # ------------------------------------------------------ mises à jour --
     def _start_update_check(self, manual: bool = False) -> None:
-        if not manual and not self.settings.auto_update:
-            return
+        """Cherche une nouvelle version : au lancement, toutes les quelques heures, ou sur demande (manual)."""
+        if not manual:
+            self.root.after(UPDATE_CHECK_MS, self._start_update_check)
         if not self.updater.can_update:
             if manual:
-                self.version_label.configure(text=f"Version {__version__} — mise à jour possible "
-                                                  "uniquement depuis le .exe Windows.")
+                self.tab_settings.set_update_status(capitalized(self.updater.blocked_reason))
             return
-        if self._update_state in ("checking", "downloading"):
+        if self._update_state in ("checking", "downloading", "ready"):
             return
         staged = self.updater.staged_version()
         if staged:
@@ -1717,42 +1647,132 @@ class TriFichiersApp:
             return
         self._update_state = "checking"
         if manual:
-            self.version_label.configure(text=f"Version {__version__} — recherche d'une mise à jour…")
-        threading.Thread(target=self._update_worker, args=(manual,), daemon=True, name="maj").start()
+            self.tab_settings.set_update_status("Recherche d'une mise à jour…")
 
-    def _update_worker(self, manual: bool) -> None:
-        try:
+        def search() -> UpdateInfo | None:
             self.updater.cleanup()
-            info = fetch_latest()
-            if info is None or not is_newer(info.version):
-                self._update_state = ""
-                self.root.after(0, lambda: self._update_up_to_date(manual))
-                return
-            self._update_state = "downloading"
-            log.info("téléchargement de la version %s", info.version)
-            self.updater.download(info)
-            self._update_state = "ready"
-            self.root.after(0, lambda: self._update_ready(info.version))
-        except Exception as exc:
-            self._update_state = ""
-            log.info("mise à jour non disponible : %s", exc)
-            if manual:
-                self.root.after(0, lambda: self.version_label.configure(
-                    text=f"Version {__version__} — impossible de vérifier pour l'instant "
-                         "(pas d'internet, ou versions pas encore accessibles)."))
+            return fetch_latest(asset=self.updater.asset)
 
-    def _update_up_to_date(self, manual: bool) -> None:
-        if manual:
-            self.version_label.configure(text=f"Version {__version__} — c'est la plus récente.")
+        self._in_background(search, lambda info, error: self._search_done(info, error, manual))
+
+    def _in_background(self, work, done) -> None:
+        """Exécute work() à part, puis done(résultat, erreur) dans la fenêtre (Tk n'accepte pas d'autre thread)."""
+        outcome: list[tuple] = []
+
+        def run() -> None:
+            try:
+                outcome.append((work(), None))
+            except Exception as exc:
+                outcome.append((None, exc))
+
+        def wait() -> None:
+            if outcome:
+                done(*outcome[0])
+            else:
+                self.root.after(100, wait)
+
+        threading.Thread(target=run, daemon=True, name="maj").start()
+        wait()
+
+    def _search_done(self, info: UpdateInfo | None, error: Exception | None, manual: bool) -> None:
+        if error is not None:
+            log.info("recherche de mise à jour impossible : %s", error)
+            self._no_update("Impossible de vérifier pour l'instant. Réessaie plus tard, avec internet." if manual else "")
+        elif info is None or not is_newer(info.version):
+            self._no_update("C'est la plus récente." if manual else "")
+        else:
+            self._update_found(info)
+
+    def _no_update(self, message: str) -> None:
+        self._update_state = ""
+        if message:
+            self.tab_settings.set_update_status(message)
+
+    def _update_found(self, info: UpdateInfo) -> None:
+        self._update_state, self._update_info = "available", info
+        self.tab_settings.set_update_status(f"La version {info.version} est disponible.")
+        self.tab_news.set_update(info.version, ready=False)
+        self._show_update_bar(f"La version {info.version} est disponible.")
+        if self.settings.auto_update:
+            self._download_update()
+
+    def _download_update(self) -> None:
+        self._update_state, info = "downloading", self._update_info
+        log.info("téléchargement de la version %s", info.version)
+        self._in_background(lambda: self.updater.download(info), lambda _, error: self._download_done(info, error))
+
+    def _download_done(self, info: UpdateInfo, error: Exception | None) -> None:
+        if error is None:
+            self._update_ready(info.version)
+            return
+        log.info("mise à jour non disponible : %s", error)
+        self._update_state = "available"
+        if self._update_wanted:
+            self._update_wanted = False
+            self._show_update_bar("Le téléchargement n'a pas abouti. Vérifie ta connexion.", "Réessayer")
 
     def _update_ready(self, version: str) -> None:
         self._update_state = "ready"
-        self.version_label.configure(text=f"Version {__version__} — la version {version} sera installée "
-                                          "à la fermeture.")
-        self.show_banner("update", f"La version {version} est prête. Elle s'installera toute seule à la fermeture.",
-                         [("Redémarrer maintenant", self.restart_for_update)])
-        if os.environ.get("TRIFICHIERS_TEST_RESTART") == "1":  # essai automatique (tools/essai_mise_a_jour.py)
-            self.root.after(500, self.restart_for_update)
+        if self._update_wanted:
+            self.restart_for_update()
+            return
+        self.tab_settings.set_update_status(f"La version {version} s'installera à la fermeture.")
+        self.tab_news.set_update(version, ready=True)
+        self._show_update_bar(f"La version {version} est prête. Elle s'installera toute seule à la fermeture.")
+        # essais automatiques (tools/essai_*.py)
+        test = os.environ.get("TRIFICHIERS_TEST_MAJ")
+        if test:
+            self.root.after(500, self.restart_for_update if test == "redemarrer" else self.on_close)
+
+    def update_now(self) -> None:
+        """« Mettre à jour maintenant » : télécharge si besoin, installe et rouvre le programme."""
+        if self._update_state == "ready":
+            self.restart_for_update()
+        elif self._update_info is not None and not self._update_wanted:
+            self._update_wanted = True
+            self._update_bar_closed = False
+            self._show_update_bar(f"Téléchargement de la version {self._update_info.version}… "
+                                  "Le programme redémarrera tout seul.", None)
+            if self._update_state != "downloading":
+                self._download_update()
+
+    def _show_update_bar(self, text: str, action: str | None = "Mettre à jour maintenant") -> None:
+        if self._update_bar_closed:
+            return
+        self.update_bar.fill(text, [("Voir les nouveautés", self.show_update_news)],
+                             (action, self.update_now) if action else None)
+        self.update_bar.pack(fill="x", padx=10, pady=(8, 0), before=self.notebook)
+
+    def _dismiss_update_bar(self) -> None:
+        self._update_bar_closed = True
+        self.update_bar.pack_forget()
+
+    def show_update_news(self) -> None:
+        self.tab_news.show_update()
+        self.show_news()
+
+    def show_news(self) -> None:
+        self.notebook.select(self.tab_news)
+
+    def _on_tab_changed(self, _event=None) -> None:
+        self.root.focus_set()  # les touches ne restent pas dans un champ de l'onglet quitté
+        if self.notebook.select() == str(self.tab_news):
+            self.tab_news.load()
+        elif self._open_later is not None and self.notebook.select() == str(self.tab_sort):
+            open_folder, self._open_later = self._open_later, None
+            open_folder()
+
+    def _announce_new_version(self) -> bool:
+        """Au premier lancement après une mise à jour, ouvre « Quoi de neuf ? ». Renvoie True dans ce cas."""
+        previous, self.settings.last_version = self.settings.last_version, __version__
+        if previous == __version__ or not self.settings.setup_done:
+            return False
+        save_settings(self.settings)
+        if not is_newer(__version__, previous):
+            return False
+        log.info("nouvelle version : %s -> %s, ouverture de « Quoi de neuf ? »", previous or "?", __version__)
+        self.show_news()
+        return True
 
     def restart_for_update(self) -> None:
         self.on_close(restart=True)
@@ -1798,6 +1818,7 @@ class TriFichiersApp:
 
     def on_theme_changed(self) -> None:
         self.on_settings_changed()
+        self.theme = self._choose_theme()
         self.apply_theme()
         self._fitted_size = None
         self.refresh()
@@ -1851,6 +1872,7 @@ class TriFichiersApp:
     def on_close(self, restart: bool = False) -> None:
         if self._dup_cancel is not None:
             self._dup_cancel.set()
+        self.theme_watcher.stop()
         self._commit_rotation()
         self._stop_media()
         if self.session is not None:
@@ -1888,8 +1910,14 @@ def enable_dpi_awareness() -> None:
             pass
 
 
+_running: TriFichiersApp | None = None
+
+
 def run(initial_folder: str | None = None) -> None:
     enable_dpi_awareness()
+    global _running
     root = tk.Tk()
-    TriFichiersApp(root, initial_folder)
+    # Gardée jusqu'à la fin du processus : effacée par un aperçu encore en cours à la fermeture, elle ferait planter Tk.
+    _running = TriFichiersApp(root, initial_folder)
+    root.after(50, lambda: (root.lift(), root.focus_force()))  # devant les autres fenêtres à l'ouverture
     root.mainloop()

@@ -2,6 +2,8 @@
 
 Le fichier est placé à côté du .exe (mode portable, pratique sur clé USB).
 Si ce dossier n'est pas accessible en écriture, on se rabat sur %APPDATA%.
+La version installée, l'app macOS et l'AppImage Linux utilisent toujours le dossier de
+l'utilisateur : les réglages survivent à une réinstallation.
 Un fichier abîmé est mis de côté (.bak) et remplacé par les réglages par défaut.
 """
 
@@ -12,6 +14,9 @@ import os
 import sys
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
+
+from .installation import uses_user_folder
+from .system import IS_MAC
 
 SETTINGS_FILENAME = "TriFichiers_parametres.json"
 SETTINGS_VERSION = 2
@@ -44,19 +49,22 @@ def app_dir() -> Path:
 
 
 def user_config_dir() -> Path:
+    if IS_MAC:
+        return Path.home() / "Library" / "Application Support" / "TriFichiers"
     base = os.environ.get("APPDATA") or os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(base) / "TriFichiers"
 
 
 def data_dirs() -> list[Path]:
     """Dossiers où l'application peut écrire ses données, par ordre de préférence."""
-    return [app_dir(), user_config_dir()]
+    return [user_config_dir()] if uses_user_folder() else [app_dir(), user_config_dir()]
 
 
 @dataclass
 class Settings:
     settings_version: int = SETTINGS_VERSION
     setup_done: bool = False  # configuration de la première ouverture terminée
+    last_version: str = ""  # dernière version ouverte : si elle change, on montre les nouveautés
     # "stay" = le fichier reste à sa place ; "move" = il est déplacé dans keep_folder
     keep_action: str = "stay"
     keep_folder: str = ""
@@ -77,7 +85,7 @@ class Settings:
     muted: bool = False
     volume: float = 0.8
     auto_update: bool = True
-    theme: str = "dark"
+    theme: str = "dark"  # « dark », « light », ou « system » : celui de l'ordinateur
     last_folder: str = ""
     window_geometry: str = ""
 
@@ -106,7 +114,7 @@ class Settings:
             self.organize_by = defaults.organize_by
         if self.no_trash_action not in ("folder", "permanent"):
             self.no_trash_action = defaults.no_trash_action
-        if self.theme not in ("dark", "light"):
+        if self.theme not in ("dark", "light", "system"):
             self.theme = defaults.theme
         self.volume = min(1.0, max(0.0, float(self.volume)))
         self.categories = [c for c in self.categories if c in CATEGORY_KEYS]

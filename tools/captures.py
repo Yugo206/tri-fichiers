@@ -6,6 +6,7 @@ Usage : python tools/captures.py <dossier_de_sortie>
 
 from __future__ import annotations
 
+import faulthandler
 import math
 import os
 import pathlib
@@ -19,7 +20,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "captures").resolve()
-WORK = pathlib.Path(tempfile.mkdtemp(prefix="trifichiers_demo_"))
+if os.environ.get("CI") and sys.platform == "win32":
+    WORK = pathlib.Path("C:/Mes fichiers")  # chemin plus parlant sur les images
+    WORK.mkdir(exist_ok=True)
+else:
+    WORK = pathlib.Path(tempfile.mkdtemp(prefix="trifichiers_demo_"))
 DEMO = WORK / "Photos de famille"
 RANGEMENT = WORK / "Rangement"
 
@@ -178,6 +183,7 @@ def build_demo():
 # ---------------------------------------------------------------------------
 
 def main() -> None:
+    faulthandler.dump_traceback_later(200, exit=True)  # en cas de blocage, dire où
     build_demo()
     OUT.mkdir(parents=True, exist_ok=True)
 
@@ -186,6 +192,7 @@ def main() -> None:
     from PIL import ImageGrab
 
     from trifichiers import settings as settings_mod
+    from trifichiers import __version__
     from trifichiers.app import TriFichiersApp, enable_dpi_awareness
     from trifichiers.session import FOLDER_TRASH
 
@@ -203,7 +210,8 @@ def main() -> None:
 
     def shot(name):
         def do():
-            root.update()
+            # sur un Mac lent, update() enchaînerait sans fin les images de la vidéo en cours
+            root.update_idletasks() if sys.platform == "darwin" else root.update()
             x, y = root.winfo_rootx(), root.winfo_rooty()
             w, h = root.winfo_width(), root.winfo_height()
             kwargs = {} if windows else {"xdisplay": os.environ.get("DISPLAY")}
@@ -235,7 +243,7 @@ def main() -> None:
     add(1500, shot("02_photo"))
     add(100, act(app.do_keep))
     add(900, shot("03_photo_suivante"))
-    if not windows:  # le menu Windows bloque la boucle d'évènements pendant son affichage
+    if sys.platform == "linux":  # ailleurs, le menu est celui du système : il attend un clic
         add(100, app.open_move_menu)
         add(600, shot("04_menu_ranger"))
         add(100, lambda: app.move_menu.unpost())
@@ -276,17 +284,21 @@ def main() -> None:
     add(900, shot("10_termine"))
     add(100, lambda: app.notebook.select(1))
     add(700, shot("11_parametres"))
-    add(100, lambda: app.tab_settings.canvas.yview_moveto(1.0))
-    add(500, shot("12_parametres_suite"))
-    add(100, lambda: (app.tab_settings.canvas.yview_moveto(0), app.notebook.select(0)))
+    for number, key in ((12, "keep"), (29, "delete"), (30, "look"), (31, "program")):
+        add(100, lambda k=key: app.tab_settings.select(k))
+        add(500, shot(f"{number}_parametres_{key}"))
+    add(100, lambda: app.notebook.select(0))
     # reprise : on rouvre le dossier, les fichiers déjà triés sont masqués
     add(100, lambda: app.open_folder(str(DEMO)))
     add(1200, shot("13_reprise_du_tri"))
     add(100, lambda: (app.var_theme.set("light"), app.on_theme_changed()))
     add(1000, shot("14_theme_clair"))
-    add(100, lambda: app.show_banner("update", "La version 1.2.0 est prête. Elle s'installera toute seule "
-                                               "à la fermeture.", [("Redémarrer maintenant", lambda: None)]))
+    add(100, lambda: app._show_update_bar(f"La version {__version__} est disponible."))
     add(500, shot("15_mise_a_jour_prete"))
+    add(100, app.show_news)
+    add(2500, shot("27_quoi_de_neuf_clair"))
+    add(100, lambda: (app.var_theme.set("dark"), app.on_theme_changed()))
+    add(800, shot("28_quoi_de_neuf"))
     add(100, lambda: app.on_close())
 
     t = 0
