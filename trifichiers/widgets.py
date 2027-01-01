@@ -20,6 +20,10 @@ def short_path(path: str, limit: int = 60) -> str:
     return path if len(path) <= limit else "…" + path[-(limit - 1):]
 
 
+def short_end(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
 def capitalized(text: str) -> str:
     return text[:1].upper() + text[1:]
 
@@ -156,6 +160,46 @@ class SeekBar(tk.Canvas):
         if self.fraction > 0:
             self.create_line(6, y, x, y, fill=self.palette["fill"], width=4, capstyle="round")
         self.create_oval(x - 6, y - 6, x + 6, y + 6, fill=self.palette["fill"], outline="")
+
+
+class Banner(tk.Frame):
+    """Bande d'information : un texte, des actions à droite, et une croix. À placer par l'appelant."""
+
+    def __init__(self, master, on_close) -> None:
+        super().__init__(master, bd=0, highlightthickness=0)
+        self.palette = PALETTES["dark"]
+        self.label = tk.Label(self, text="", anchor="w", justify="left", font=(FONT_FAMILY, pt(10)))
+        self.label.pack(side="left", padx=(12, 8), pady=7)
+        self.cross = tk.Label(self, text="✕", cursor="hand2", font=(FONT_FAMILY, pt(10)))
+        self.cross.pack(side="right", padx=(4, 10))
+        self.cross.bind("<Button-1>", lambda e: on_close())
+        self.actions = tk.Frame(self, bd=0)
+        self.actions.pack(side="right")
+
+    def fill(self, text: str, links=(), main=None) -> None:
+        """links : [(texte, action)] ; main : l'action principale, en bouton."""
+        for child in self.actions.winfo_children():
+            child.destroy()
+        self.label.configure(text=text)
+        for label, command in links:
+            link = tk.Label(self.actions, text=label, cursor="hand2", font=(FONT_FAMILY, pt(10), "bold"))
+            link.pack(side="left", padx=8)
+            link.bind("<Button-1>", lambda e, c=command: c())
+        if main:
+            ttk.Button(self.actions, text=main[0], command=main[1], style="Accent.TButton", takefocus=False).pack(
+                side="left", padx=8, pady=4)
+        self.set_palette(self.palette)
+
+    def set_palette(self, palette: dict) -> None:
+        self.palette = palette
+        for widget in (self, self.label, self.cross, self.actions, *self.actions.winfo_children()):
+            if not isinstance(widget, ttk.Button):
+                widget.configure(bg=palette["banner"])
+        self.label.configure(fg=palette["text"])
+        self.cross.configure(fg=palette["muted"])
+        for link in self.actions.winfo_children():
+            if not isinstance(link, ttk.Button):
+                link.configure(fg=palette["fill"])
 
 
 HIDDEN_SCROLLBAR = "Hidden.Vertical.TScrollbar"  # sans aucun élément ; défini avec le thème

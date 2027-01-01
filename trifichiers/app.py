@@ -34,8 +34,8 @@ from .installation import add_to_linux_menu, mac_app_misplaced, register_running
 from .news import NewsTab
 from .settings_tab import SettingsTab
 from .system import IS_MAC, IS_WINDOWS, MOD, MOD_EVENT, clean_env
-from .updater import create_updater, fetch_latest, is_newer
-from .widgets import FONT_FAMILY, HIDDEN_SCROLLBAR, PALETTES, RoundButton, SeekBar, capitalized, pt, short_path
+from .updater import UpdateInfo, create_updater, fetch_latest, is_newer
+from .widgets import FONT_FAMILY, HIDDEN_SCROLLBAR, PALETTES, Banner, RoundButton, SeekBar, capitalized, pt, short_path
 
 log = logging.getLogger("trifichiers")
 
@@ -46,6 +46,7 @@ ZOOM_STEP = 1.25
 MAX_PIXEL_ZOOM = 4.0  # agrandissement maximal par rapport aux pixels de l'aperçu
 
 TYPE_NAMES = {"image": "Image", "video": "Vidéo", "audio": "Audio", "document": "Document", "other": "Fichier"}
+UPDATE_CHECK_MS = 4 * 3600 * 1000
 CATEGORY_GLYPHS = {"image": "▣", "video": "▶", "audio": "♪", "document": "≣", "other": "◆"}
 
 
@@ -108,7 +109,11 @@ class TriFichiersApp:
         self._scan_future: Future | None = None
         self._banners: dict[str, tuple] = {}
         self._last_error_time = 0.0
-        self._update_state = ""
+        self._update_state = ""  # "", "checking", "available", "downloading", "ready"
+        self._update_info: UpdateInfo | None = None
+        self._update_wanted = False  # « Mettre à jour maintenant » : redémarrer dès que possible
+        self._update_bar_closed = False
+        self._open_later = None  # dossier à ouvrir quand on quitte « Quoi de neuf ? »
         # zoom / rotation de la photo affichée
         self._rotation = 0
         self._zoom = 1.0
@@ -141,9 +146,11 @@ class TriFichiersApp:
         self.refresh()
         self.wizard: SetupWizard | None = None
         open_initial = (lambda: self.open_folder(initial_folder)) if initial_folder else None
-        self._announce_new_version(initial_folder is not None)
+        news_shown = self._announce_new_version()
         if not self.settings.setup_done:
             self.wizard = SetupWizard(self, on_done=open_initial)
+        elif open_initial and news_shown:
+            self._open_later = open_initial
         elif open_initial:
             root.after(100, open_initial)
         if check_updates:
@@ -190,12 +197,14 @@ class TriFichiersApp:
             log.warning("icône de la fenêtre : %s", exc)
 
     def _build_ui(self) -> None:
+        self.update_bar = Banner(self.root, self._dismiss_update_bar)  # visible depuis tous les onglets
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill="both", expand=True, padx=10, pady=(8, 10))
         self.tab_sort = ttk.Frame(self.notebook, padding=(14, 12, 14, 8))
         self.tab_settings = SettingsTab(self.notebook, self)
         self.notebook.add(self.tab_sort, text="   Tri   ")
-        self.tab_news = NewsTab(self.notebook, on_close=lambda: self.notebook.select(self.tab_sort))
+        self.tab_news = NewsTab(self.notebook, on_close=lambda: self.notebook.select(self.tab_sort),
+                                on_update=self.update_now, open_url=open_with_default_app)
         self.notebook.add(self.tab_settings, text="   Paramètres   ")
         self.notebook.add(self.tab_news, text="   Quoi de neuf ?   ")
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
@@ -228,14 +237,7 @@ class TriFichiersApp:
         self.progressbar.grid(row=1, column=2, sticky="e", pady=(4, 0))
 
         # --- bandeau d'information (mise à jour, reprise…)
-        self.banner = tk.Frame(tab, bd=0, highlightthickness=0)
-        self.banner_label = tk.Label(self.banner, text="", anchor="w", justify="left", font=(FONT_FAMILY, pt(10)))
-        self.banner_label.pack(side="left", padx=(12, 8), pady=7)
-        self.banner_close = tk.Label(self.banner, text="✕", cursor="hand2", font=(FONT_FAMILY, pt(10)))
-        self.banner_close.pack(side="right", padx=(4, 10))
-        self.banner_close.bind("<Button-1>", lambda e: self._close_banner())
-        self.banner_buttons = tk.Frame(self.banner, bd=0)
-        self.banner_buttons.pack(side="right")
+        self.banner = Banner(tab, self._close_banner)
 
         # --- zone centrale : aperçu + informations
         middle = ttk.Frame(tab)
@@ -425,13 +427,10 @@ class TriFichiersApp:
         self.seekbar.set_palette(p)
         self.tab_settings.set_palette(p)
         self.tab_news.set_palette(p)
-        self.banner.configure(bg=p["banner"])
-        self.banner_buttons.configure(bg=p["banner"])
-        self.banner_label.configure(bg=p["banner"], fg=p["text"])
-        self.banner_close.configure(bg=p["banner"], fg=p["muted"])
+        self.banner.set_palette(p)
+        self.update_bar.set_palette(p)
         self.move_menu.configure(bg=p["surface"], fg=p["text"], activebackground=p["fill"],
                                  activeforeground="white", bd=0)
-        self._render_banner()
         self._update_controls()
 
     # ---------------------------------------------------------- clavier ----
@@ -511,19 +510,11 @@ class TriFichiersApp:
             self._render_banner()
 
     def _render_banner(self) -> None:
-        for child in self.banner_buttons.winfo_children():
-            child.destroy()
         if not self._banners:
             self.banner.grid_remove()
             return
         text, buttons = self._banners[next(reversed(self._banners))]
-        self.banner_label.configure(text=text)
-        p = self.palette
-        for label, command in buttons:
-            lbl = tk.Label(self.banner_buttons, text=label, cursor="hand2", bg=p["banner"], fg=p["fill"],
-                           font=(FONT_FAMILY, pt(10), "bold"))
-            lbl.pack(side="left", padx=8)
-            lbl.bind("<Button-1>", lambda e, c=command: c())
+        self.banner.fill(text, buttons)
         self.banner.grid(row=1, column=0, sticky="ew", pady=(12, 0))
 
     # ---------------------------------------------------------- dossier ----
@@ -1641,13 +1632,14 @@ class TriFichiersApp:
 
     # ------------------------------------------------------ mises à jour --
     def _start_update_check(self, manual: bool = False) -> None:
-        if not manual and not self.settings.auto_update:
-            return
+        """Cherche une nouvelle version : au lancement, toutes les quelques heures, ou sur demande (manual)."""
+        if not manual:
+            self.root.after(UPDATE_CHECK_MS, self._start_update_check)
         if not self.updater.can_update:
             if manual:
                 self.tab_settings.set_update_status(capitalized(self.updater.blocked_reason))
             return
-        if self._update_state in ("checking", "downloading"):
+        if self._update_state in ("checking", "downloading", "ready"):
             return
         staged = self.updater.staged_version()
         if staged:
@@ -1656,42 +1648,108 @@ class TriFichiersApp:
         self._update_state = "checking"
         if manual:
             self.tab_settings.set_update_status("Recherche d'une mise à jour…")
-        threading.Thread(target=self._update_worker, args=(manual,), daemon=True, name="maj").start()
 
-    def _update_worker(self, manual: bool) -> None:
-        try:
+        def search() -> UpdateInfo | None:
             self.updater.cleanup()
-            info = fetch_latest(asset=self.updater.asset)
-            if info is None or not is_newer(info.version):
-                self._update_state = ""
-                self.root.after(0, lambda: self._update_up_to_date(manual))
-                return
-            self._update_state = "downloading"
-            log.info("téléchargement de la version %s", info.version)
-            self.updater.download(info)
-            self._update_state = "ready"
-            self.root.after(0, lambda: self._update_ready(info.version))
-        except Exception as exc:
-            self._update_state = ""
-            log.info("mise à jour non disponible : %s", exc)
-            if manual:
-                self.root.after(0, lambda: self.tab_settings.set_update_status(
-                    "Impossible de vérifier pour l'instant. Réessaie plus tard, avec internet."))
+            return fetch_latest(asset=self.updater.asset)
 
-    def _update_up_to_date(self, manual: bool) -> None:
-        if manual:
-            self.tab_settings.set_update_status("C'est la plus récente.")
+        self._in_background(search, lambda info, error: self._search_done(info, error, manual))
+
+    def _in_background(self, work, done) -> None:
+        """Exécute work() à part, puis done(résultat, erreur) dans la fenêtre (Tk n'accepte pas d'autre thread)."""
+        outcome: list[tuple] = []
+
+        def run() -> None:
+            try:
+                outcome.append((work(), None))
+            except Exception as exc:
+                outcome.append((None, exc))
+
+        def wait() -> None:
+            if outcome:
+                done(*outcome[0])
+            else:
+                self.root.after(100, wait)
+
+        threading.Thread(target=run, daemon=True, name="maj").start()
+        wait()
+
+    def _search_done(self, info: UpdateInfo | None, error: Exception | None, manual: bool) -> None:
+        if error is not None:
+            log.info("recherche de mise à jour impossible : %s", error)
+            self._no_update("Impossible de vérifier pour l'instant. Réessaie plus tard, avec internet." if manual else "")
+        elif info is None or not is_newer(info.version):
+            self._no_update("C'est la plus récente." if manual else "")
+        else:
+            self._update_found(info)
+
+    def _no_update(self, message: str) -> None:
+        self._update_state = ""
+        if message:
+            self.tab_settings.set_update_status(message)
+
+    def _update_found(self, info: UpdateInfo) -> None:
+        self._update_state, self._update_info = "available", info
+        self.tab_settings.set_update_status(f"La version {info.version} est disponible.")
+        self.tab_news.set_update(info.version, ready=False)
+        self._show_update_bar(f"La version {info.version} est disponible.")
+        if self.settings.auto_update:
+            self._download_update()
+
+    def _download_update(self) -> None:
+        self._update_state, info = "downloading", self._update_info
+        log.info("téléchargement de la version %s", info.version)
+        self._in_background(lambda: self.updater.download(info), lambda _, error: self._download_done(info, error))
+
+    def _download_done(self, info: UpdateInfo, error: Exception | None) -> None:
+        if error is None:
+            self._update_ready(info.version)
+            return
+        log.info("mise à jour non disponible : %s", error)
+        self._update_state = "available"
+        if self._update_wanted:
+            self._update_wanted = False
+            self._show_update_bar("Le téléchargement n'a pas abouti. Vérifie ta connexion.", "Réessayer")
 
     def _update_ready(self, version: str) -> None:
         self._update_state = "ready"
+        if self._update_wanted:
+            self.restart_for_update()
+            return
         self.tab_settings.set_update_status(f"La version {version} s'installera à la fermeture.")
-        self.show_banner("update", f"La version {version} est prête. Elle s'installera toute seule à la fermeture.",
-                         [("Quoi de neuf ?", self.show_news), ("Redémarrer maintenant", self.restart_for_update)])
-        self.tab_news.set_ready(version)
+        self.tab_news.set_update(version, ready=True)
+        self._show_update_bar(f"La version {version} est prête. Elle s'installera toute seule à la fermeture.")
         # essais automatiques (tools/essai_*.py)
         test = os.environ.get("TRIFICHIERS_TEST_MAJ")
         if test:
             self.root.after(500, self.restart_for_update if test == "redemarrer" else self.on_close)
+
+    def update_now(self) -> None:
+        """« Mettre à jour maintenant » : télécharge si besoin, installe et rouvre le programme."""
+        if self._update_state == "ready":
+            self.restart_for_update()
+        elif self._update_info is not None and not self._update_wanted:
+            self._update_wanted = True
+            self._update_bar_closed = False
+            self._show_update_bar(f"Téléchargement de la version {self._update_info.version}… "
+                                  "Le programme redémarrera tout seul.", None)
+            if self._update_state != "downloading":
+                self._download_update()
+
+    def _show_update_bar(self, text: str, action: str | None = "Mettre à jour maintenant") -> None:
+        if self._update_bar_closed:
+            return
+        self.update_bar.fill(text, [("Voir les nouveautés", self.show_update_news)],
+                             (action, self.update_now) if action else None)
+        self.update_bar.pack(fill="x", padx=10, pady=(8, 0), before=self.notebook)
+
+    def _dismiss_update_bar(self) -> None:
+        self._update_bar_closed = True
+        self.update_bar.pack_forget()
+
+    def show_update_news(self) -> None:
+        self.tab_news.show_update()
+        self.show_news()
 
     def show_news(self) -> None:
         self.notebook.select(self.tab_news)
@@ -1700,20 +1758,21 @@ class TriFichiersApp:
         self.root.focus_set()  # les touches ne restent pas dans un champ de l'onglet quitté
         if self.notebook.select() == str(self.tab_news):
             self.tab_news.load()
+        elif self._open_later is not None and self.notebook.select() == str(self.tab_sort):
+            open_folder, self._open_later = self._open_later, None
+            open_folder()
 
-    def _announce_new_version(self, opening_folder: bool) -> None:
-        """Au premier lancement après une mise à jour, montre ce qui a changé."""
+    def _announce_new_version(self) -> bool:
+        """Au premier lancement après une mise à jour, ouvre « Quoi de neuf ? ». Renvoie True dans ce cas."""
         previous, self.settings.last_version = self.settings.last_version, __version__
-        if previous == __version__:
-            return
-        if self.settings.setup_done:
-            save_settings(self.settings)
-            if is_newer(__version__, previous):
-                if opening_folder:  # ne pas cacher le tri (ni une vidéo en lecture) derrière un autre onglet
-                    self.show_banner("news", f"Tri Fichiers est passé en version {__version__}.",
-                                     [("Quoi de neuf ?", self.show_news)])
-                else:
-                    self.show_news()
+        if previous == __version__ or not self.settings.setup_done:
+            return False
+        save_settings(self.settings)
+        if not is_newer(__version__, previous):
+            return False
+        log.info("nouvelle version : %s -> %s, ouverture de « Quoi de neuf ? »", previous or "?", __version__)
+        self.show_news()
+        return True
 
     def restart_for_update(self) -> None:
         self.on_close(restart=True)

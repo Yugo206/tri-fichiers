@@ -293,9 +293,7 @@ def main() -> None:
     add(1200, shot("13_reprise_du_tri"))
     add(100, lambda: (app.var_theme.set("light"), app.on_theme_changed()))
     add(1000, shot("14_theme_clair"))
-    add(100, lambda: app.show_banner("update", f"La version {__version__} est prête. Elle s'installera toute seule "
-                                               "à la fermeture.", [("Quoi de neuf ?", app.show_news),
-                                                                   ("Redémarrer maintenant", lambda: None)]))
+    add(100, lambda: app._show_update_bar(f"La version {__version__} est disponible."))
     add(500, shot("15_mise_a_jour_prete"))
     add(100, app.show_news)
     add(2500, shot("27_quoi_de_neuf_clair"))

@@ -20,6 +20,7 @@ import winreg
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from essai_mise_a_jour import Camera, close_window, running, sha, user32, wait, windows  # noqa: E402
+from essai_unix import NEWS_OPENED, use_program  # noqa: E402
 from trifichiers import __version__  # noqa: E402
 from trifichiers.installation import UNINSTALL_KEY  # noqa: E402
 from trifichiers.updater import ZIP_ASSET  # noqa: E402
@@ -173,11 +174,16 @@ def main() -> None:
 
         print("== Réinstallation, puis mise à jour avec « Redémarrer maintenant »")
         install(setup)
+        use_program(DATA)
+        photos = work / "Dossier à trier"
+        photos.mkdir()
+        (photos / "liste.txt").write_text("pain, lait", encoding="utf-8")
         size = len(journal())
-        subprocess.Popen([str(EXE)], env={**update, "TRIFICHIERS_TEST_MAJ": "redemarrer"})
+        subprocess.Popen([str(EXE), str(photos)], env={**update, "TRIFICHIERS_TEST_MAJ": "redemarrer"})
         wait("redémarré tout seul sur la nouvelle version", lambda: NEXT in journal()[size:].rsplit(
             "démarrage de", 1)[-1], 240)
         wait("fenêtre ouverte", windows, 60)
+        wait("« Quoi de neuf ? » ouvert par la nouvelle version", lambda: NEWS_OPENED in journal()[size:], 60)
         time.sleep(5)
         check("toujours ouverte, sans erreur", windows() and "ERROR" not in journal()[size:])
         close()

@@ -55,7 +55,7 @@ class SettingsTab(SidePages):
             ttk.Label(page, text=title, style="PageTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 18))
             getattr(self, f"_build_{key}")(page)
         self.footer.configure(text="Tout est enregistré automatiquement.")
-        self.set_items([(key, title, "") for key, title in self.PAGES])
+        self.set_items([(key, title, "", "muted") for key, title in self.PAGES])
         self.select("files")
 
     def _show(self, key: str) -> None:
@@ -180,7 +180,7 @@ class SettingsTab(SidePages):
     def _build_program(self, page) -> None:
         app = self.app
         card = Card(page, "Mises à jour")
-        card.switch("Mettre à jour automatiquement", "La nouvelle version s'installe quand tu fermes le programme.",
+        card.switch("Mettre à jour automatiquement", "Sinon, une barre te prévient et tu choisis quand.",
                     app.var_auto_update, app.on_settings_changed)
         line = card.button(f"Version {__version__}", " ", "Vérifier maintenant",
                            lambda: app._start_update_check(manual=True))

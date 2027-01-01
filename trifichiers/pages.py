@@ -12,8 +12,8 @@ PAGE_WIDTH = 720  # au-delà, les lignes deviennent trop longues à lire
 
 
 class NavItem(tk.Canvas):
-    def __init__(self, master, text: str, detail: str, command) -> None:
-        self.text, self.detail = text, detail
+    def __init__(self, master, text: str, detail: str, color: str, command) -> None:
+        self.text, self.detail, self.color = text, detail, color  # color : nom dans la palette
         self.h = 54 if detail else 38
         super().__init__(master, width=NAV_WIDTH, height=self.h, highlightthickness=0, bd=0, cursor="hand2")
         self.palette, self.selected, self.hover = PALETTES["dark"], False, False
@@ -35,7 +35,7 @@ class NavItem(tk.Canvas):
         y = self.h / 2 - (9 if self.detail else 0)
         self.create_text(18, y, text=self.text, anchor="w", font=font, fill=p["text"])
         if self.detail:
-            self.create_text(18, y + 19, text=self.detail, anchor="w", font=(FONT_FAMILY, pt(9)), fill=p["muted"])
+            self.create_text(18, y + 19, text=self.detail, anchor="w", font=(FONT_FAMILY, pt(9)), fill=p[self.color])
 
 
 class SidePages(ttk.Frame):
@@ -61,13 +61,13 @@ class SidePages(ttk.Frame):
         self.inner = self.scroll.inner
         self.inner.columnconfigure(0, weight=1)
 
-    def set_items(self, items: list[tuple[str, str, str]]) -> None:
-        """[(clé, titre, détail)] : remplace la liste de gauche."""
+    def set_items(self, items: list[tuple[str, str, str, str]]) -> None:
+        """[(clé, titre, détail, couleur du détail)] : remplace la liste de gauche."""
         for item in self.items.values():
             item.destroy()
         self.items = {}
-        for row, (key, text, detail) in enumerate(items):
-            item = NavItem(self.nav, text, detail, lambda k=key: self.select(k))
+        for row, (key, text, detail, color) in enumerate(items):
+            item = NavItem(self.nav, text, detail, color, lambda k=key: self.select(k))
             item.grid(row=row, column=0, pady=1)
             item.update_look(palette=self.palette, selected=key == self.current)
             self.items[key] = item

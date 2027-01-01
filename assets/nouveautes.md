@@ -10,7 +10,8 @@ Groupes : « Nouveau », « Amélioré », « Corrigé ». Lignes : « **Titre**
 
 - **Sur Mac et Linux** : les mêmes fonctions que sous Windows, et les mêmes mises à jour automatiques.
 - **Version à installer pour Windows** : elle s'ouvre en moins d'une seconde, sans mot de passe administrateur. La version pour clé USB existe toujours.
-- **Onglet « Quoi de neuf ? »** : ce qui change à chaque mise à jour.
+- **Onglet « Quoi de neuf ? »** : ce qui change à chaque mise à jour, et ce qui se prépare pour la suite.
+- **Barre de mise à jour** : quand une version sort, mets à jour tout de suite ou regarde d'abord les nouveautés.
 - **GIF animés** : ils bougent pendant le tri. Espace les met en pause.
 - **Thème « Comme l'ordinateur »** : clair ou sombre selon ta machine, et il change en même temps qu'elle. À choisir dans les Paramètres.
 

@@ -67,10 +67,20 @@ if WINDOWS:
     EXE(pyz, a.scripts, a.binaries, a.datas, image, image.binaries, **options)
 
 
+def own_files(version):
+    """La fausse version doit se croire plus récente : c'est elle qui ouvre « Quoi de neuf ? » après l'échange."""
+    if version == VERSION:
+        return []
+    source = os.path.join(workpath, "version_essai.txt")
+    with open(source, "w", encoding="ascii") as fh:
+        fh.write(version)
+    return [(os.path.join("assets", "version_essai.txt"), source, "DATA")]
+
+
 def mac_app(folder, version):
     why = "Pour afficher et trier les fichiers du dossier que tu as choisi."
     exe = EXE(pyz, a.scripts, exclude_binaries=True, **options)
-    files = COLLECT(exe, a.binaries, a.datas, name=folder, upx=False)
+    files = COLLECT(exe, a.binaries, a.datas, own_files(version), name=folder, upx=False)
     BUNDLE(files, name="Tri Fichiers.app" if version == VERSION else "Tri Fichiers essai.app", icon="assets/icon.png",
            bundle_identifier="io.github.yugo206.trifichiers", version=version, info_plist={
                "CFBundleDisplayName": "Tri Fichiers", "CFBundleVersion": version,
@@ -88,7 +98,7 @@ def installed(folder, version):
     if MAC:
         return mac_app(folder, version)
     exe = EXE(pyz, a.scripts, *splash, exclude_binaries=True, contents_directory=f"bin-{version}", **options)
-    COLLECT(exe, a.binaries, a.datas, *(s.binaries for s in splash), name=folder, upx=False)
+    COLLECT(exe, a.binaries, a.datas, own_files(version), *(s.binaries for s in splash), name=folder, upx=False)
 
 
 installed("installee", VERSION)

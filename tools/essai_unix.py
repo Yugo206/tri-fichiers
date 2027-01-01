@@ -18,6 +18,7 @@ import tempfile
 import time
 
 MAC = sys.platform == "darwin"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
 
 def check(what, ok) -> None:
@@ -52,6 +53,19 @@ def is_new(program: pathlib.Path, update: pathlib.Path) -> bool:
         with open(program / "Contents" / "Info.plist", "rb") as fh:
             return plistlib.load(fh)["CFBundleShortVersionString"] == "999.0.0"
     return program.read_bytes() == update.read_bytes()
+
+
+NEWS_OPENED = "nouvelle version : "  # écrit dans le journal quand l'onglet s'ouvre (app.py)
+
+
+def use_program(data: pathlib.Path) -> None:
+    """Comme quelqu'un qui utilise déjà cette version : configuration de départ terminée."""
+    import trifichiers
+
+    path = data / "TriFichiers_parametres.json"
+    settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    path.write_text(json.dumps({**settings, "setup_done": True, "last_version": trifichiers.__version__}),
+                    encoding="utf-8")
 
 
 def main() -> None:
@@ -103,11 +117,16 @@ def main() -> None:
 
         print("== Mise à jour avec « Redémarrer maintenant »")
         place(source, program)
+        use_program(data)
+        photos = work / "Dossier à trier"
+        photos.mkdir()
+        (photos / "liste.txt").write_text("pain, lait", encoding="utf-8")
         size = len(journal())
-        process = subprocess.Popen(command, env={**env, "TRIFICHIERS_TEST_MAJ": "redemarrer"})
+        process = subprocess.Popen([*command, str(photos)], env={**env, "TRIFICHIERS_TEST_MAJ": "redemarrer"})
         process.wait(timeout=180)
         wait("redémarré tout seul", lambda: journal()[size:].count("démarrage de") >= 2)
         check("nouvelle version en place", is_new(program, update))
+        wait("« Quoi de neuf ? » ouvert par la nouvelle version", lambda: NEWS_OPENED in journal()[size:])
         time.sleep(6)
         out = subprocess.run(["pgrep", "-f", "TriFichiers"], capture_output=True, text=True).stdout.split()
         check("la nouvelle version reste ouverte, sans erreur", out and "ERROR" not in journal()[size:])
